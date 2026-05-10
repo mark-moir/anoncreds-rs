@@ -10,18 +10,21 @@ use crate::{error::ConversionError, impl_anoncreds_object_identifier};
 use super::{issuer_id::IssuerId, schema::SchemaId};
 
 pub const CL_SIGNATURE_TYPE: &str = "CL";
+pub const VCA_SIGNATURE_TYPE: &str = "VCA";
 
 impl_anoncreds_object_identifier!(CredentialDefinitionId);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SignatureType {
     CL,
+    VCA
 }
 
 impl SignatureType {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::CL => CL_SIGNATURE_TYPE,
+            Self::VCA => VCA_SIGNATURE_TYPE,
         }
     }
 }
@@ -32,6 +35,7 @@ impl FromStr for SignatureType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             CL_SIGNATURE_TYPE => Ok(Self::CL),
+            VCA_SIGNATURE_TYPE => Ok(Self::VCA),
             _ => Err(ConversionError::from_msg("Invalid signature type")),
         }
     }
@@ -85,8 +89,18 @@ impl CredentialDefinition {
             issuer_id: self.issuer_id.clone(),
         })
     }
+
+    #[cfg(feature = "vca")]
+    pub fn get_attr_index(&self, attr_name: &str) -> Option<usize> {
+        use crate::helpers::attr_common_view;
+
+        self.value.primary.attribute_names.0
+            .iter()
+            .position(|n| n == &attr_common_view(attr_name))
+    }
 }
 
+#[cfg(not(feature="vca"))]
 impl Validatable for CredentialDefinition {
     fn validate(&self) -> Result<(), ValidationError> {
         self.schema_id.validate()?;
@@ -115,6 +129,7 @@ impl CredentialKeyCorrectnessProof {
     }
 }
 
+#[cfg(not(feature="vca"))]
 #[cfg(test)]
 mod test_cred_def {
     use super::*;

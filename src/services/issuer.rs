@@ -1,31 +1,42 @@
-use crate::cl::{Issuer, RevocationRegistry as CryptoRevocationRegistry};
-use crate::data_types::cred_def::CredentialDefinitionId;
-use crate::data_types::issuer_id::IssuerId;
-use crate::data_types::rev_reg_def::RevocationRegistryDefinitionId;
-use crate::data_types::schema::SchemaId;
-use crate::data_types::{
-    cred_def::{CredentialDefinition, CredentialDefinitionData},
-    nonce::Nonce,
-    rev_reg_def::{RevocationRegistryDefinitionValue, RevocationRegistryDefinitionValuePublicKeys},
-    schema::Schema,
+pub use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub use crate::data_types::nonce::Nonce;
+}
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub use crate::cl::CredentialKeyCorrectnessProof as CryptoCredentialKeyCorrectnessProof;
+    pub use anoncreds_clsignatures::CredentialSignature;
+}
+
+use crate::data_types::cred_def::{
+    CredentialDefinitionId, CredentialDefinition, CredentialDefinitionData,
+    CredentialDefinitionPrivate, CredentialKeyCorrectnessProof, SignatureType
 };
+use crate::data_types::cred_offer::CredentialOffer;
+use crate::data_types::cred_request::CredentialRequest;
+use crate::data_types::credential::{Credential, CredentialValues};
+use crate::data_types::issuer_id::IssuerId;
+use crate::data_types::rev_reg_def::{
+    RegistryType, RevocationRegistryDefinition, RevocationRegistryDefinitionId,
+    RevocationRegistryDefinitionValue, RevocationRegistryDefinitionValuePublicKeys,
+    RevocationRegistryDefinitionPrivate,
+};
+use crate::data_types::rev_status_list::RevocationStatusList;
+use crate::data_types::schema::{AttributeNames, Schema, SchemaId};
 use crate::error::{Error, ErrorKind, Result};
 use crate::services::helpers::{
     build_credential_schema, build_credential_values, build_non_credential_schema,
 };
+use crate::services::tails::TailsWriter;
 use crate::types::{CredentialDefinitionConfig, CredentialRevocationConfig};
 use crate::utils::validation::Validatable;
+use crate::cl::{Issuer, RevocationRegistry as CryptoRevocationRegistry, validate_issuance_by_default};
 use anoncreds_clsignatures::{SignatureCorrectnessProof, Witness};
 use bitvec::bitvec;
 use std::collections::BTreeSet;
-
-use super::tails::TailsWriter;
-use super::types::{
-    AttributeNames, Credential, CredentialDefinitionPrivate, CredentialKeyCorrectnessProof,
-    CredentialOffer, CredentialRequest, CredentialValues, RegistryType,
-    RevocationRegistryDefinition, RevocationRegistryDefinitionPrivate, RevocationStatusList,
-    SignatureType,
-};
 
 /// Create an Anoncreds schema according to the [Anoncreds v1.0
 /// specification - Schema](https://hyperledger.github.io/anoncreds-spec/#schema-publisher-publish-schema-object)
@@ -244,7 +255,9 @@ where
         "Error fetching public key from credential definition"
     ))?;
 
-    // NOTE: registry is created with issuance_by_default: false  and it is not used.
+    // NOTE: registry is created with issuance_by_default: false and it is not used because
+    // here, we are only creating the public and private keys, not the accumulator, so we do
+    // not want to put values in the accumulator at this stage.
     // The accum value in the registry is derived from issuance by default: false in `create_revocation_status_list`
     let (revoc_key_pub, revoc_key_priv, _, mut rev_tails_generator) =
         Issuer::new_revocation_registry_def(&credential_pub_key, max_cred_num, false)?;
@@ -353,6 +366,10 @@ pub fn create_revocation_status_list(
 ) -> Result<RevocationStatusList> {
     let max_cred_num = rev_reg_def.value.max_cred_num;
     let cred_pub_key = cred_def.get_public_key()?;
+
+
+    validate_issuance_by_default(issuance_by_default)?;
+
     let rev_reg = CryptoRevocationRegistry::initial_state(
         &cred_pub_key,
         &rev_reg_priv.value,
@@ -360,7 +377,6 @@ pub fn create_revocation_status_list(
         issuance_by_default,
     )?;
     let list = bitvec![if issuance_by_default { 0 } else { 1 }; max_cred_num as usize ];
-
     RevocationStatusList::new(
         Some(rev_reg_def_id.to_string().as_str()),
         rev_reg_def.issuer_id.clone(),
@@ -605,6 +621,7 @@ pub fn update_revocation_status_list(
 ///                                     &key_correctness_proof,
 ///                                     ).expect("Unable to create Credential Offer");
 /// ```
+#[cfg(not(feature="vca"))]
 pub fn create_credential_offer(
     schema_id: SchemaId,
     cred_def_id: CredentialDefinitionId,
@@ -780,9 +797,18 @@ impl<'a> CLCredentialIssuer<'a> {
             "Error fetching public key from credential definition"
         ))?;
 
+        #[cfg(not(feature="vca"))]
         let cred_values = build_credential_values(cred_values, None)?;
+        #[cfg(feature="vca")]
+        let cred_values =
+            build_credential_values(self.cred_def,
+                                    revocation_config.as_ref().map(|c| c.registry_idx).as_ref(),
+                                    cred_values,
+                                    None
+            )?;
 
-        if let Some(rev_config) = revocation_config {
+        if let Some(ref rev_config) = revocation_config {
+            let rev_reg_def_id = rev_config.status_list.id();
             let rev_reg_def: &RevocationRegistryDefinitionValue = &rev_config.reg_def.value;
             let rev_reg: Option<CryptoRevocationRegistry> = rev_config.status_list.into();
             let mut rev_reg = rev_reg.ok_or_else(|| {
@@ -816,6 +842,9 @@ impl<'a> CLCredentialIssuer<'a> {
             // `issuance_by_default`.
             let issuance_by_default = !status;
 
+            // NOTE: the returned RevocationRegistryDelta is ignored.  For VCA, this will not work
+            // for issuance_by_default=false, because we need to capture the witness update info
+
             let (credential_signature, signature_correctness_proof, witness, _opt_delta) =
                 Issuer::sign_credential_with_revoc(
                     &cred_request.entropy()?,
@@ -832,10 +861,29 @@ impl<'a> CLCredentialIssuer<'a> {
                     &mut rev_reg,
                     &rev_config.reg_def_private.value,
                 )?;
+
+            // Update NonRevocationCredentialSignature in credential_signature to include timestamp
+            // from rev status list above
+            #[cfg(feature="vca")]
+            let mut credential_signature = credential_signature.clone();
+
+            #[cfg(feature="vca")]
+            if let CredentialSignature {
+                r_credential: Some(ref mut r_credential),
+                ..
+            } = credential_signature {
+                r_credential.timestamp = Some(revocation_config
+                                              .ok_or_else(|| err_msg!("revocation_config should not be None"))?
+                                              .status_list
+                                              .clone()
+                                              .timestamp
+                                              .ok_or_else(|| err_msg!("status_list timestamp should not be None"))?);
+            }
+
             Ok((
                 credential_signature,
                 signature_correctness_proof,
-                rev_config.status_list.id(),
+                rev_reg_def_id,
                 Some(rev_reg),
                 Some(witness),
             ))
@@ -855,6 +903,49 @@ impl<'a> CLCredentialIssuer<'a> {
     }
 }
 
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+
+    use super::*;
+
+    use crate::{
+        data_types::{
+            cred_def::{
+                CredentialDefinitionId, CredentialKeyCorrectnessProof,
+            },
+            nonce::Nonce,
+            schema::SchemaId,
+        },
+        error::Result,
+    };
+
+    pub fn create_credential_offer(
+        schema_id: SchemaId,
+        cred_def_id: CredentialDefinitionId,
+        correctness_proof: &CredentialKeyCorrectnessProof,
+    ) -> Result<CredentialOffer> 
+    {
+        trace!("create_credential_offer >>> cred_def_id: {:?}", cred_def_id);
+
+        let nonce = Nonce::new().map_err(err_map!(Unexpected, "Error creating nonce"))?;
+
+        // We do not use/check the key_correctness_proof in VCA
+        let credential_offer = CredentialOffer {
+            schema_id,
+            cred_def_id,
+            key_correctness_proof: correctness_proof.value.clone(),
+            nonce,
+            method_name: None,
+        };
+
+        trace!("create_credential_offer <<< result: {:?}", credential_offer);
+        Ok(credential_offer)
+    }
+}
+
+#[cfg(not(feature="vca"))]
 #[cfg(test)]
 mod tests {
     use crate::{services::helpers::encode_credential_attribute, tails::TailsFileWriter};

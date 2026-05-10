@@ -1,19 +1,27 @@
+#[cfg(not(feature = "vca"))]
+use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub use crate::types::MakeCredentialValues;
+}
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[cfg(feature = "zeroize")]
 use zeroize::Zeroize;
 
+#[cfg(not(feature = "vca"))]
 use crate::Error;
 use crate::cl::{CredentialSignature, RevocationRegistry, SignatureCorrectnessProof, Witness};
 use crate::error::{ConversionError, ValidationError};
-use crate::types::MakeCredentialValues;
 use crate::utils::validation::Validatable;
 
 use super::rev_reg_def::RevocationRegistryDefinitionId;
 use super::{cred_def::CredentialDefinitionId, schema::SchemaId};
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Credential {
     pub schema_id: SchemaId,
     pub cred_def_id: CredentialDefinitionId,
@@ -34,6 +42,7 @@ impl Credential {
         "rev_reg_id",
     ];
 
+    #[cfg(not(feature="vca"))]
     pub fn try_clone(&self) -> Result<Self, ConversionError> {
         Ok(Self {
             schema_id: self.schema_id.clone(),
@@ -45,6 +54,21 @@ impl Credential {
                 .signature_correctness_proof
                 .try_clone()
                 .map_err(|e| e.to_string())?,
+            rev_reg: self.rev_reg.clone(),
+            witness: self.witness.clone(),
+        })
+
+    }
+    #[cfg(feature="vca")]
+    pub fn try_clone(&self) -> Result<Self, ConversionError> {
+        Ok(Self {
+            schema_id: self.schema_id.clone(),
+            cred_def_id: self.cred_def_id.clone(),
+            rev_reg_id: self.rev_reg_id.clone(),
+            values: self.values.clone(),
+            // VCA signature and correctness proof cloning always succeeds
+            signature: self.signature.clone(),
+            signature_correctness_proof: self.signature_correctness_proof.clone(),
             rev_reg: self.rev_reg.clone(),
             witness: self.witness.clone(),
         })
@@ -73,9 +97,11 @@ impl Validatable for Credential {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RawCredentialValues(pub HashMap<String, String>);
 
+#[cfg(not(feature = "vca"))]
 #[cfg(feature = "zeroize")]
 impl Drop for RawCredentialValues {
     fn drop(&mut self) {
@@ -83,6 +109,7 @@ impl Drop for RawCredentialValues {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 #[cfg(feature = "zeroize")]
 impl Zeroize for RawCredentialValues {
     fn zeroize(&mut self) {
@@ -92,6 +119,7 @@ impl Zeroize for RawCredentialValues {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl Validatable for RawCredentialValues {
     fn validate(&self) -> Result<(), ValidationError> {
         if self.0.is_empty() {
@@ -102,6 +130,7 @@ impl Validatable for RawCredentialValues {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl From<&CredentialValues> for RawCredentialValues {
     fn from(values: &CredentialValues) -> Self {
         RawCredentialValues(
@@ -114,6 +143,7 @@ impl From<&CredentialValues> for RawCredentialValues {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl RawCredentialValues {
     pub fn encode(&self) -> Result<CredentialValues, Error> {
         let mut cred_values = MakeCredentialValues::default();

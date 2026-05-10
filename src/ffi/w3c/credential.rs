@@ -1,21 +1,19 @@
-use crate::data_types::w3c::VerifiableCredentialSpecVersion;
-use ffi_support::{FfiStr, rust_string_to_c};
 use std::ffi::c_char;
 use std::ptr;
-
 use crate::data_types::w3c::credential::W3CCredential;
 use crate::data_types::w3c::credential_attributes::CredentialSubject;
 use crate::data_types::w3c::proof::CredentialProofDetails;
+use crate::data_types::w3c::VerifiableCredentialSpecVersion;
 use crate::error::Result;
-use crate::ffi::credential::{_link_secret, _revocation_config, FfiCredRevInfo};
-use crate::ffi::error::{ErrorCode, catch_error};
+use crate::ffi::credential::{FfiCredRevInfo, _link_secret, _revocation_config};
+use crate::ffi::error::{catch_error, ErrorCode};
 use crate::ffi::object::{AnoncredsObject, ObjectHandle};
 use crate::ffi::util::FfiStrList;
-use crate::types::Credential;
 use crate::w3c::credential_conversion::{credential_from_w3c, credential_to_w3c};
-use crate::w3c::issuer::create_credential;
 use crate::w3c::prover::process_credential;
+use crate::w3c::issuer::create_credential;
 use crate::w3c::types::MakeCredentialAttributes;
+use ffi_support::{rust_string_to_c, FfiStr};
 
 impl_anoncreds_object!(W3CCredential, "W3CCredential");
 impl_anoncreds_object_from_json!(W3CCredential, anoncreds_w3c_credential_from_json);
@@ -142,7 +140,7 @@ pub extern "C" fn anoncreds_credential_to_w3c(
         check_useful_c_ptr!(cred_p);
 
         let credential = cred.load()?;
-        let credential = credential.cast_ref::<Credential>()?;
+        let credential = credential.cast_ref()?;
         let w3c_version = match w3c_version.as_opt_str() {
             Some(value) => Some(VerifiableCredentialSpecVersion::try_from(value)?),
             None => None,
@@ -198,6 +196,7 @@ pub extern "C" fn anoncreds_credential_from_w3c(
 ///
 /// # Returns
 /// Error code
+#[cfg(not(feature = "vca"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn anoncreds_w3c_credential_get_integrity_proof_details(
     handle: ObjectHandle,

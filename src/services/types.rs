@@ -22,6 +22,9 @@ use crate::{
 };
 use std::collections::HashSet;
 
+#[cfg(feature="vca")]
+use credx::vca::api::AccumulatorPublicData;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CredentialDefinitionConfig {
     pub support_revocation: bool,
@@ -163,6 +166,7 @@ impl<T> PresentCredential<'_, T> {
         self.requested_attributes.is_empty() && self.requested_predicates.is_empty()
     }
 
+    #[cfg(not(feature = "vca"))]
     pub(crate) fn get_revealed_attributes(&self) -> HashSet<String> {
         let mut referents = HashSet::new();
         for (referent, revealed) in self.requested_attributes.iter() {
@@ -214,6 +218,22 @@ pub(crate) struct RequestedPredicate<'a> {
     pub timestamp: Option<u64>,
     pub rev_state: Option<&'a CredentialRevocationState>,
 }
+
+// never constructed
+//#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+//pub(crate) struct ProvingCredentialKey {
+//    pub cred_id: String,
+//    pub timestamp: Option<u64>,
+//}
+
+// This type is used to avoid code duplication/specialisation, particularly for
+// build_revocation_registry_map (VCA needs it to have a different return type we need to make
+// AccumulatorPublicData available to the Prover because it needs it to create membership proofs for
+// nonrevocation) and for keeping create_cred_reqs_and_shared_params common for Prover and Verifier
+#[cfg(not(feature="vca"))]
+pub type RevocationInfo = crate::cl::RevocationRegistry;
+#[cfg(feature="vca")]
+pub type RevocationInfo = (crate::cl::RevocationRegistry, AccumulatorPublicData);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CredentialRevocationState {

@@ -1,10 +1,26 @@
-use super::helpers::attr_common_view;
-use super::helpers::new_nonce;
+pub use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub use anoncreds_clsignatures::{Proof, SubProof};
+    pub use crate::services::helpers::build_sub_proof_request;
+}
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub use crate::data_types::presentation::V1AttrReferent;
+    pub use crate::error::Error;
+    pub use crate::error::ErrorKind;
+    pub use credx::vca::api::AccumulatorPublicData;
+}
+
 use super::types::Presentation;
 use super::types::PresentationRequest;
+use super::types::RevocationInfo;
 use super::types::RevocationRegistryDefinition;
 use super::types::RevocationStatusList;
-use crate::cl::{CredentialPublicKey, RevocationRegistry, Verifier};
+use super::helpers::new_nonce;
+use crate::cl::{CredentialPublicKey, RevocationRegistry};
 use crate::data_types::cred_def::CredentialDefinition;
 use crate::data_types::cred_def::CredentialDefinitionId;
 use crate::data_types::issuer_id::IssuerId;
@@ -16,16 +32,18 @@ use crate::data_types::rev_reg_def::RevocationRegistryDefinitionId;
 use crate::data_types::schema::Schema;
 use crate::data_types::schema::SchemaId;
 use crate::error::Result;
-use crate::services::helpers::build_credential_schema;
-use crate::services::helpers::build_sub_proof_request;
-use crate::services::helpers::{build_non_credential_schema, get_requested_non_revoked_interval};
+use crate::services::helpers::{
+    attr_common_view, build_credential_schema, build_non_credential_schema, get_requested_non_revoked_interval};
 use crate::utils::query::Query;
 use crate::utils::validation::LEGACY_DID_IDENTIFIER;
 
-use anoncreds_clsignatures::{NonCredentialSchema, Proof, ProofVerifier, SubProof};
+use anoncreds_clsignatures::{ProofVerifier, Verifier};
+use anoncreds_clsignatures::NonCredentialSchema;
+
+use std::collections::{HashMap, HashSet};
+
 use once_cell::sync::Lazy;
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Filter {
@@ -77,7 +95,7 @@ pub fn verify_presentation(
     )?;
 
     // Ensures the encoded values are same as request
-    verify_revealed_attribute_values(pres_req, presentation)?;
+    verify_revealed_attribute_values(cred_defs, pres_req, presentation)?;
 
     // Ensures the restrictions set out in the request is met
     verify_requested_restrictions(
@@ -122,6 +140,7 @@ pub fn verify_presentation(
             )?;
         }
 
+        #[cfg(not(feature="vca"))]
         proof_verifier.add_sub_proof(
             &presentation.proof.proofs[sub_proof_index],
             &identifier.schema_id,
@@ -129,9 +148,25 @@ pub fn verify_presentation(
             identifier.rev_reg_id.as_ref(),
             identifier.timestamp,
         )?;
+        #[cfg(feature="vca")]
+        proof_verifier.add_sub_proof_components(
+            &identifier.schema_id,
+            &identifier.cred_def_id,
+            identifier.rev_reg_id.as_ref(),
+            identifier.timestamp,
+        )?;
     }
 
-    let valid = proof_verifier.verify(&presentation.proof)?;
+    let valid = verify_version_specific_proof(
+        &mut proof_verifier,
+        presentation,
+        pres_req,
+        schemas,
+        cred_defs,
+        rev_reg_defs,
+        rev_status_lists.as_ref(),
+        nonrevoke_interval_override,
+    )?;
 
     trace!("verify <<< valid: {:?}", valid);
 
@@ -240,7 +275,9 @@ fn get_proof_identifier(proof: &Presentation, index: u32) -> Result<Identifier> 
         .ok_or_else(|| err_msg!("Identifier not found for index: {}", index))
 }
 
-fn verify_revealed_attribute_values(
+pub fn verify_revealed_attribute_values(
+    #[cfg_attr(not(feature = "vca"), allow(unused_variables))]
+    cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
     pres_req: &PresentationRequestPayload,
     proof: &Presentation,
 ) -> Result<()> {
@@ -265,6 +302,8 @@ fn verify_revealed_attribute_values(
                     attr_referent,
                 )
             })?;
+
+        #[cfg(not(feature = "vca"))]
         let sub_proof = proof
             .proof
             .proofs
@@ -276,10 +315,20 @@ fn verify_revealed_attribute_values(
                     attr_info.sub_proof_index,
                 )
             })?;
+        #[cfg(not(feature = "vca"))]
         verify_revealed_attribute_value(attr_name.as_str(), sub_proof, &attr_info.encoded)?;
+
+        #[cfg(feature = "vca")]
+        {
+            let attr_name = attr_common_view(attr_name);
+            let referent = V1AttrReferent(attr_referent.clone());
+            verify_revealed_attribute_value(
+                cred_defs, &attr_name, &attr_info.raw, &referent, attr_info.sub_proof_index, proof, &attr_info.encoded)?;
+        }
     }
 
     for (attr_referent, attr_infos) in &proof.requested_proof.revealed_attr_groups {
+        #[cfg(not(feature = "vca"))]
         let sub_proof = proof
             .proof
             .proofs
@@ -321,10 +370,24 @@ fn verify_revealed_attribute_values(
             ));
         }
         for attr_name in attr_names {
+            #[cfg(not(feature = "vca"))]
             let attr_info = &attr_infos.values.get(attr_name).ok_or_else(|| {
                 err_msg!("Proof Revealed Attr Group does not match Proof Request Attribute Group",)
             })?;
+            #[cfg(not(feature = "vca"))]
             verify_revealed_attribute_value(attr_name, sub_proof, &attr_info.encoded)?;
+
+            #[cfg(feature = "vca")]
+            {
+                let referent = V1AttrReferent(attr_referent.clone());
+                let attr_info = &attr_infos.values.get(attr_name).ok_or_else(|| {
+                    err_msg!(
+                        "Proof Revealed Attr Group does not match Proof Request Attribute Group",
+                    )
+                })?;
+                verify_revealed_attribute_value(
+                    cred_defs, attr_name, &attr_info.raw, &referent, attr_infos.sub_proof_index, proof, &attr_info.encoded)?;
+            }
         }
     }
     Ok(())
@@ -336,7 +399,8 @@ fn normalize_encoded_attr(attr: &str) -> String {
         .unwrap_or_else(|_| attr.to_owned())
 }
 
-pub(crate) fn verify_revealed_attribute_value(
+#[cfg(not(feature = "vca"))]
+pub fn verify_revealed_attribute_value(
     attr_name: &str,
     sub_proof: &SubProof,
     encoded: &str,
@@ -505,13 +569,17 @@ pub(crate) fn verify_requested_restrictions(
             let pred_sub_proof_index = requested_proof
                 .predicates
                 .get(referent)
-                .unwrap()
+                .ok_or_else(|| err_msg!(
+                    Unexpected, "missing request_proof predicates for {}", referent))?
                 .sub_proof_index;
             for attr_referent in requested_proof.revealed_attrs.keys() {
-                let attr_info = requested_proof.revealed_attrs.get(attr_referent).unwrap();
+                let attr_info = requested_proof.revealed_attrs.get(attr_referent).ok_or_else(|| err_msg!(
+                    Unexpected, "missing reveal_attrs for {}", attr_referent))?;
                 let attr_sub_proof_index = attr_info.sub_proof_index;
                 if pred_sub_proof_index == attr_sub_proof_index {
-                    let attr_name = requested_attrs.get(attr_referent).unwrap().name.clone();
+                    let attr_name = requested_attrs.get(attr_referent).ok_or_else(|| err_msg!(
+                        Unexpected, "missing requested_attrs for {}", attr_referent))?
+                        .name.clone();
                     if let Some(name) = attr_name {
                         attr_value_map.insert(name, Some(attr_info.raw.clone()));
                     }
@@ -521,7 +589,8 @@ pub(crate) fn verify_requested_restrictions(
                 let attr_info = requested_proof
                     .revealed_attr_groups
                     .get(attr_referent)
-                    .unwrap();
+                    .ok_or_else(|| err_msg!(
+                        Unexpected, "missing revealed_attr_groups for {}", attr_referent))?;
                 let attr_sub_proof_index = attr_info.sub_proof_index;
                 if pred_sub_proof_index == attr_sub_proof_index {
                     for name in attr_info.values.keys() {
@@ -747,11 +816,13 @@ fn is_attr_operator(key: &str) -> bool {
     key.starts_with("attr::") && key.ends_with("::marker")
 }
 
-fn build_revocation_registry_map(
+pub(crate) fn build_revocation_registry_map(
     rev_status_lists: Option<&Vec<RevocationStatusList>>,
-) -> Result<Option<HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationRegistry>>>> {
+    #[cfg_attr(not(feature = "vca"), allow(unused_variables))]
+    rev_reg_defs: Option<&HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>>,
+) -> Result<Option<HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationInfo>>>> {
     let rev_reg_map = if let Some(lists) = rev_status_lists {
-        let mut map: HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationRegistry>> =
+        let mut map: HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationInfo>> =
             HashMap::new();
 
         for list in lists {
@@ -768,9 +839,18 @@ fn build_revocation_registry_map(
                 err_msg!(Unexpected, "Revocation status list missing accumulator")
             })?;
 
+            #[cfg(not(feature="vca"))]
+            let rev_info = rev_reg;
+            #[cfg(feature="vca")]
+            let rev_info = {
+                let rev_key_public = rev_reg_defs.unwrap().get(&id).unwrap()
+                    .value.public_keys.accum_key.accumulator_public_data.clone();
+                (rev_reg, rev_key_public)
+            };
+
             map.entry(id)
                 .or_insert_with(HashMap::new)
-                .insert(timestamp, rev_reg);
+                .insert(timestamp, rev_info);
         }
         Some(map)
     } else {
@@ -827,13 +907,14 @@ fn check_non_revoked_interval(
 
 pub(crate) struct CLProofVerifier<'a> {
     proof_verifier: ProofVerifier,
+    #[cfg_attr(feature = "vca", allow(dead_code))]
     presentation_request: &'a PresentationRequestPayload,
     non_credential_schema: NonCredentialSchema,
     schemas: &'a HashMap<SchemaId, Schema>,
     cred_defs: &'a HashMap<CredentialDefinitionId, CredentialDefinition>,
     rev_reg_defs: Option<&'a HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>>,
     revocation_map:
-        Option<HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationRegistry>>>,
+        Option<HashMap<RevocationRegistryDefinitionId, HashMap<u64, RevocationInfo>>>
 }
 
 impl<'a> CLProofVerifier<'a> {
@@ -850,7 +931,7 @@ impl<'a> CLProofVerifier<'a> {
         // Require link secrets to be equal
         proof_verifier.add_common_attribute("master_secret")?;
         let non_credential_schema = build_non_credential_schema()?;
-        let revocation_map = build_revocation_registry_map(rev_status_lists)?;
+        let revocation_map = build_revocation_registry_map(rev_status_lists, rev_reg_defs)?;
         Ok(CLProofVerifier {
             proof_verifier,
             presentation_request,
@@ -863,6 +944,7 @@ impl<'a> CLProofVerifier<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(not(feature="vca"))]
     pub(crate) fn add_sub_proof(
         &mut self,
         sub_proof: &SubProof,
@@ -898,6 +980,37 @@ impl<'a> CLProofVerifier<'a> {
         Ok(())
     }
 
+    #[cfg(feature="vca")]
+    pub(crate) fn add_sub_proof_components(
+        &mut self,
+        schema_id: &SchemaId,
+        cred_def_id: &CredentialDefinitionId,
+        rev_reg_def_id: Option<&RevocationRegistryDefinitionId>,
+        timestamp: Option<u64>,
+    ) -> Result<()> {
+        let schema = self.get_schema(schema_id)?;
+        let cred_def = self.get_credential_definition(cred_def_id)?;
+        let (rev_reg_def, rev_reg) = self.get_revocation_registry(rev_reg_def_id, timestamp)?;
+
+        let credential_schema = build_credential_schema(schema)?;
+        let credential_pub_key = CredentialPublicKey::build_from_parts(
+            &cred_def.value.primary,
+            cred_def.value.revocation.as_ref(),
+        )?;
+
+        let rev_key_pub = rev_reg_def.map(|d| &d.value.public_keys.accum_key);
+        self.proof_verifier.add_sub_proof_request_components(
+            &credential_schema,
+            &self.non_credential_schema,
+            &credential_pub_key,
+            rev_key_pub.cloned().as_ref(),
+            rev_reg.cloned().as_ref(),
+        )?;
+
+        Ok(())
+    }
+
+    #[cfg(not(feature = "vca"))]
     pub(crate) fn verify(&mut self, proof: &Proof) -> Result<bool> {
         let valid = self
             .proof_verifier
@@ -949,7 +1062,7 @@ impl<'a> CLProofVerifier<'a> {
                     )
                 })?);
 
-                let rev_reg = Some(
+                let x =
                     rev_reg_map
                         .get(rev_reg_id)
                         .and_then(|regs| regs.get(&timestamp))
@@ -959,8 +1072,12 @@ impl<'a> CLProofVerifier<'a> {
                                 rev_reg_id,
                                 timestamp
                             )
-                        })?,
-                );
+                        })?;
+
+                #[cfg(not(feature="vca"))]
+                let rev_reg = Some(x);
+                #[cfg(feature="vca")]
+                let rev_reg = Some(&x.0);
 
                 (rev_reg_def, rev_reg)
             } else {
@@ -968,6 +1085,465 @@ impl<'a> CLProofVerifier<'a> {
             };
 
         Ok((rev_reg_def, rev_reg))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "vca"))]
+fn verify_version_specific_proof(
+    proof_verifier: &mut CLProofVerifier,
+    presentation: &Presentation,
+    _pres_req: &PresentationRequestPayload,
+    _schemas: &HashMap<SchemaId, Schema>,
+    _cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+    _rev_reg_defs: Option<
+        &HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>,
+    >,
+    _rev_status_lists: Option<&Vec<RevocationStatusList>>,
+    _nonrevoke_interval_override: Option<
+        &HashMap<RevocationRegistryDefinitionId, HashMap<u64, u64>>,
+    >,
+) -> Result<bool> {
+
+    let valid = proof_verifier.verify(&presentation.proof)?;
+    Ok(valid)
+}
+
+
+#[cfg(feature = "vca")]
+use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    use super::{check_non_revoked_interval,CLProofVerifier};
+    use std::collections::HashMap;
+
+    use credx::vca::api::{
+        ClaimType, DataValue, ProofMode
+    };
+
+    use crate::{
+        cl::vca_schema_from_attr_names,
+        data_types::{
+            cred_def::{CredentialDefinition, CredentialDefinitionId},
+            pres_request::PresentationRequestPayload,
+            presentation::{get_sub_proof_referent_for_referent, Identifier, Presentation, V1AttrReferent},
+            rev_reg_def::RevocationRegistryDefinitionId,
+            schema::{claim_type_from_suffix, Schema, SchemaId}
+        }, error::Result,
+        services::helpers::{bias_ctint, encode_credential_attribute},
+        prover::create_cred_reqs_and_shared_params,
+        types::{RevocationRegistryDefinition, RevocationStatusList},
+        utils::vca::make_credential_label,
+        verifier::normalize_encoded_attr, Error, ErrorKind, VCA_API
+    };
+
+    pub(crate) fn verify_revealed_attribute_value(
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        attr_name: &str,
+        attr_raw: &str,
+        referent: &V1AttrReferent,
+        sub_proof_index: u32,
+        proof: &Presentation,
+        encoded: &str,
+    ) -> Result<()> {
+        // Verify that the supplied raw value encodes to the claimed encoded value.
+        let expected_encoded = encode_credential_attribute(attr_raw).map_err(|e| {
+            err_msg!(
+                ProofRejected,
+                "Failed to encode raw value for \"{}\": {}",
+                attr_name,
+                e
+            )
+        })?;
+        let reveal_attr_encoded = normalize_encoded_attr(encoded);
+        if expected_encoded != reveal_attr_encoded {
+            return Err(err_msg!(
+                ProofRejected,
+                "Raw/encoded mismatch for \"{}\": raw \"{}\" encodes to \"{}\" but presentation provides encoded \"{}\"",
+                attr_name,
+                attr_raw,
+                expected_encoded,
+                reveal_attr_encoded,
+            ));
+        }
+        let identifiers = proof.identifiers.get(sub_proof_index as usize).ok_or_else(|| {
+                err_msg!(
+                    ProofRejected,
+                    "Attribute with referent \"{}\" not found in Identifiers",
+                    referent.0,
+                )
+            })?;
+        let cred_def_id = &identifiers.cred_def_id;
+        let cred_def = cred_defs.get(cred_def_id).ok_or_else(|| {
+            err_msg!(
+                ProofRejected,
+                "Attribute with referent \"{}\" not found in CredentialDefinitions",
+                referent.0,
+            )
+        })?;
+
+        let attr_index = cred_def.get_attr_index(attr_name)
+            .ok_or_else(|| {
+                err_msg!(
+                    ProofRejected,
+                    "Attribute with referent \"{}\" not found in CredentialDefinition",
+                    referent.0,
+                )
+            })? as u64;
+        let sub_proof_index = get_sub_proof_referent_for_referent(&proof.requested_proof, &referent.0)
+            .ok_or_else(|| {
+                err_msg!(
+                    ProofRejected,
+                    "Attribute with referent \"{}\" not found in referent mapping",
+                    referent.0,
+                )
+            })?.sub_proof_index;
+        let cred_label = make_credential_label(sub_proof_index);
+        let revealed = proof
+            .proof
+            .revealed_idxs_and_vals
+            .get(&cred_label)
+            .ok_or_else(|| {
+                err_msg!(
+                    ProofRejected,
+                    "Attribute with referent \"{}\" not found in DataForVerifier",
+                    referent.0,
+                )
+            })?;
+        let data_value = revealed.get(&attr_index)
+            .ok_or_else(|| {
+                err_msg!(
+                    ProofRejected,
+                    "Attribute with referent \"{}\" not found in data value",
+                    referent.0,
+                )
+            })?;
+        // Here we confirm that the values revealed via the requested_proof field of Presentation are consistent with the
+        // ones in DataForVerifier, which are the ones actually cryptographically verified by VCA.
+        match (claim_type_from_suffix(attr_name), data_value) {
+            (ClaimType::CTText, DataValue::DVText(value)) => {
+                if *value == reveal_attr_encoded {
+                    Ok(())
+                } else {
+                    Err(err_msg!(
+                        ProofRejected,
+                        "Encoded values for \"{}\" are different in RequestedProof \"{}\" and VCA proof \"{}\"",
+                        attr_name,
+                        reveal_attr_encoded,
+                        value,
+                    ))
+                }
+            },
+            (ClaimType::CTInt, DataValue::DVInt(value)) => {
+                let parsed = reveal_attr_encoded.parse::<i32>().or_else(|_| {
+                    Err(err_msg!(
+                        ProofRejected,
+                        "Encoded values for \"{}\" has incorrect type",
+                        attr_name,
+                    ))
+                })?;
+                let biased = bias_ctint(parsed).map_err(|e| {
+                    err_msg!(
+                        ProofRejected,
+                        "Encoded values for \"{}\" out of supported range: {}",
+                        attr_name,
+                        e
+                    )
+                })?;
+                if biased == *value {
+                    Ok(())
+                } else {
+                    Err(err_msg!(
+                        ProofRejected,
+                        "Encoded values for \"{}\" are different in RequestedProof \"{}\" and VCA proof \"{}\"",
+                        attr_name,
+                        biased,
+                        value,
+                    ))
+                }
+            }
+            _ => Err(err_msg!(
+                            ProofRejected,
+                            "Encoded values for \"{}\" has incorrect type",
+                            attr_name,
+                    ))
+        }?;
+
+        Ok(())
+    }
+
+    fn check_schemas_consistent(
+        schemas: &HashMap<SchemaId, Schema>,
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        presentation: &Presentation)
+        -> Result<()> {
+        for Identifier{schema_id, cred_def_id, rev_reg_id, ..} in &presentation.identifiers {
+            let schema = schemas
+                .get(schema_id)
+                .ok_or_else(|| err_msg!(Input,
+                                        "Presentation expects Schema for {schema_id}"))?;
+            let cred_def = cred_defs
+                .get(cred_def_id)
+                .ok_or_else(|| err_msg!(Input,
+                                        "Presentation expects CredentialDefinition for {cred_def_id}"))?;
+            let vca_schema = vca_schema_from_attr_names(&schema.attr_names.0, rev_reg_id.is_some());
+            let cd_schema = &cred_def.value.primary.signer_public_data.signer_public_schema;
+            if *vca_schema != *cd_schema {
+                return Err(err_msg!(Input,
+                                    "Schema for {schema_id:?} is {schema:?}, which yields {vca_schema:?}, \
+                                     which is inconsistent with CredentialDefinition schema: {cd_schema:?}"))
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn verify_version_specific_proof(
+        proof_verifier: &mut CLProofVerifier,
+        presentation: &Presentation,
+        pres_req: &PresentationRequestPayload,
+        schemas: &HashMap<SchemaId, Schema>,
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        _rev_reg_defs: Option<
+            &HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>,
+        >,
+        _rev_status_lists: Option<&Vec<RevocationStatusList>>,
+        nonrevoke_interval_override: Option<
+            &HashMap<RevocationRegistryDefinitionId, HashMap<u64, u64>>>)
+        -> Result<bool> {
+
+        // Revocation interval checking mostly duplicated from V1
+        for (sub_proof_index, identifier) in presentation.identifiers.iter().enumerate() {
+            let attributes = presentation
+                .requested_proof
+                .get_attributes_for_credential(sub_proof_index as u32);
+            let predicates = presentation
+                .requested_proof
+                .get_predicates_for_credential(sub_proof_index as u32);
+
+            let (_, attrs_nonrevoked_interval) = pres_req.get_requested_attributes(&attributes)?;
+            let (_, pred_nonrevoked_interval) = pres_req.get_requested_predicates(&predicates)?;
+
+            {
+                check_non_revoked_interval(
+                    cred_defs.get(&identifier.cred_def_id).ok_or_else(|| {
+                        err_msg!(
+                            "Credential Definition not provided for ID: {:?}",
+                            identifier.cred_def_id
+                        )})?,
+                    attrs_nonrevoked_interval,
+                    pred_nonrevoked_interval,
+                    pres_req,
+                    identifier.rev_reg_id.as_ref(),
+                    nonrevoke_interval_override,
+                    identifier.timestamp,
+                )?;
+            }
+
+        }
+
+        // Check that the provided schemas are consistent with the ones embedded in the cred_defs.
+        // If not, it's a user error.  The provided schemas are not used because the schemas are
+        // embedded in CredentialDefinitions, this check is needed to ensure we fail any negative
+        // tests that involve providing incorrect schemas.
+        check_schemas_consistent(schemas, cred_defs, presentation)?;
+
+        let revocation_map = &proof_verifier
+            .revocation_map
+            .clone()
+            .unwrap_or(HashMap::new());
+
+        let (cred_reqs, shared_params) =
+            create_cred_reqs_and_shared_params(
+                "verifier.verify_version_specific_proof",
+                pres_req,
+                cred_defs,
+                &presentation.identifiers,
+                revocation_map,
+                &presentation.requested_proof
+            )?;
+        let data_for_verifier = &presentation.proof;
+        // NOTE: AnonCreds v1 does not support Verifiable Encryption (yet? :-))
+        let decrypt_reqs = HashMap::new();
+        // Nonce
+        let nonce = Some(pres_req.nonce.as_ref().to_owned());
+        // Verify
+        let warning_and_decrypt_response = (VCA_API.verify_proof)(
+            &cred_reqs,
+            &shared_params,
+            data_for_verifier,
+            &decrypt_reqs,
+            ProofMode::Strict,
+            nonce,
+        )
+        .map_err(|e| Error::from_msg(ErrorKind::VcaError, format!("{e:?}")))?;
+        trace!("{:?}", warning_and_decrypt_response);
+        // NOTE: VCA returns an Error if verification of the Presentation fails, even though no structural/system
+        // error occurred. AnonCreds v1 expects Ok(false) in this case.  Conforming to that interface requires
+        // throwing away potentially useful information *and* changing the VCA interface *and* requiring underlying
+        // cryptography/ZKP libraries to distinguish the cases.  We are not doing that unless and until there is a
+        // compelling reason to do so.
+        Ok(true)
+    }
+    #[cfg(test)]
+    mod tests {
+        use std::collections::HashSet;
+
+        use crate::{cl::hash_credential_attribute, data_types::cred_def::CredentialDefinitionId, prover::{create_presentation, tampering_and_unequal_link_secret_tests::*}, types::{PresentCredential, PresentCredentials}, verifier::verify_presentation};
+        use super::*;
+
+        #[test]
+        fn test_presentation_disclose_name()  {
+            let wallet = Wallet::new().unwrap();
+            let pres_req = presentation_req_disclose_name();
+            let present_credentials = PresentCredentials(vec![PresentCredential {
+                cred: &wallet.credentials
+                    [&CredentialDefinitionId(CRED_DEF_ID_1.to_string())],
+                timestamp: None,
+                rev_state: None,
+                requested_attributes: vec![("verifier_request_name".to_owned(), true)]
+                    .into_iter()
+                    .collect(),
+                requested_predicates: HashSet::new(),
+                link_secret: None,
+            }]);
+            let presentation = create_presentation(
+                &pres_req,
+                present_credentials,
+                None,
+                wallet.link_secrets.get(LINK_SECRET_1_ID).expect("LINK_SECRET_1_ID"),
+                &wallet.schemas,
+                &wallet.cred_defs,
+            ).unwrap();
+            let success = verify_presentation(
+                &presentation,
+                &pres_req,
+                &wallet.schemas,
+                &wallet.cred_defs,
+                None,
+                None,
+                None,
+            ).unwrap();
+            assert!(success);
+            assert_eq!(
+                presentation.requested_proof.revealed_attrs["verifier_request_name"].raw,
+                "John"
+            );
+            assert_eq!(
+                presentation.requested_proof.revealed_attrs["verifier_request_name"].encoded,
+                hash_credential_attribute("John").unwrap()
+            );
+        }
+
+        #[test]
+        fn test_tamper_with_requested_proof_and_vca_proof_structure()  {
+            let wallet = Wallet::new().expect("Wallet::new should return Ok");
+            let pres_req = presentation_req_disclose_name();
+            let present_credentials = PresentCredentials(vec![PresentCredential {
+                cred: &wallet.credentials
+                    [&CredentialDefinitionId(CRED_DEF_ID_1.to_string())],
+                timestamp: None,
+                rev_state: None,
+                requested_attributes: vec![("verifier_request_name".to_owned(), true)]
+                    .into_iter()
+                    .collect(),
+                requested_predicates: HashSet::new(),
+                link_secret: None,
+            }]);
+            // Create the presentation as usual
+            let mut presentation = create_presentation(
+                &pres_req,
+                present_credentials,
+                None,
+                wallet.link_secrets.get(LINK_SECRET_1_ID).expect("LINK_SECRET_1_ID"),
+                &wallet.schemas,
+                &wallet.cred_defs,
+            ).expect("create_presentation should return Ok");
+            let result = verify_presentation(
+                &presentation, &pres_req, &wallet.schemas, &wallet.cred_defs, None, None, None);
+            assert_eq!(result, Ok(true));
+
+            // Tamper with encoded value
+            let bogus = "BOGUS";
+            presentation
+                .requested_proof
+                .revealed_attrs
+                .get_mut("verifier_request_name")
+                .expect("requested_proof.revealed_attrs should contain 'verifier_request_name'")
+                .encoded = bogus.into();
+            let error = verify_presentation(
+                &presentation, &pres_req, &wallet.schemas, &wallet.cred_defs, None, None, None).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ProofRejected);
+
+            // Tamper with vca value
+            let spi = get_sub_proof_referent_for_referent(
+                &presentation.requested_proof,
+                &"verifier_request_name".to_string())
+                .expect("requested_proof missing 'verifier_request_name'")
+                .sub_proof_index;
+            let identifiers = presentation.identifiers.get(spi as usize).unwrap();
+            let cred_def_id = &identifiers.cred_def_id;
+            let cred_def = wallet.cred_defs.get(cred_def_id).unwrap();
+
+            let attr_index = cred_def.get_attr_index("name")
+                .unwrap() as u64;
+            presentation
+                .proof
+                .revealed_idxs_and_vals
+                .get_mut(&make_credential_label(spi))
+                .unwrap()
+                .insert(attr_index, DataValue::DVText(bogus.into()));
+            // Verify
+            let error = verify_presentation(
+                &presentation, &pres_req, &wallet.schemas, &wallet.cred_defs, None, None, None).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ProofRejected);
+        }
+
+        #[test]
+        fn test_tamper_with_raw_revealed_value_only()  {
+            let wallet = Wallet::new().expect("Wallet::new should return Ok");
+            let pres_req = presentation_req_disclose_name();
+            let present_credentials = PresentCredentials(vec![PresentCredential {
+                cred: &wallet.credentials
+                    [&CredentialDefinitionId(CRED_DEF_ID_1.to_string())],
+                timestamp: None,
+                rev_state: None,
+                requested_attributes: vec![("verifier_request_name".to_owned(), true)]
+                    .into_iter()
+                    .collect(),
+                requested_predicates: HashSet::new(),
+                link_secret: None,
+            }]);
+
+            // Create the presentation and confirm it verifies as-is
+            let mut presentation = create_presentation(
+                &pres_req,
+                present_credentials,
+                None,
+                wallet.link_secrets.get(LINK_SECRET_1_ID).expect("LINK_SECRET_1_ID"),
+                &wallet.schemas,
+                &wallet.cred_defs,
+            ).expect("create_presentation should return Ok");
+            assert!(verify_presentation(
+                &presentation, &pres_req, &wallet.schemas, &wallet.cred_defs, None, None, None
+            ).expect("original verification should succeed"));
+
+            // Tamper with the user-facing raw value while leaving the encoded value intact.
+            presentation
+                .requested_proof
+                .revealed_attrs
+                .get_mut("verifier_request_name")
+                .expect("requested_proof.revealed_attrs should contain 'verifier_request_name'")
+                .raw = "Mallory".into();
+
+            let result = verify_presentation(
+                &presentation, &pres_req, &wallet.schemas, &wallet.cred_defs, None, None, None);
+
+            assert!(
+                result.is_err(),
+                "tampering raw revealed value should be rejected once raw/encoded consistency is enforced"
+            );
+        }
     }
 }
 
@@ -1315,5 +1891,257 @@ mod tests {
         assert_eq!(normalize_encoded_attr("0abc"), "0abc");
         assert_eq!(normalize_encoded_attr("-100"), "-100");
         assert_eq!(normalize_encoded_attr("-0100"), "-100");
+    }
+}
+
+#[cfg(test)]
+mod range_tests_including_negative_values_and_bounds {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    use crate::{
+        data_types::{
+            cred_def::CredentialDefinitionId,
+            nonce::Nonce,
+            pres_request::{PredicateInfo, PredicateTypes::*, PresentationRequest, PresentationRequestPayload},
+        },
+        prover::create_presentation,
+        services::prover::tampering_and_unequal_link_secret_tests::{
+            TestCredentialBuilder, Wallet, CRED_DEF_ID_1, DID_ID_1, ENTROPY, LINK_SECRET_1_ID,
+            SCHEMA_ID_1,
+        },
+        types::{PresentCredential, PresentCredentials},
+        verifier::verify_presentation,
+    };
+
+    const AGE_ATTR: &str = "age_ctint";
+
+    fn build_age_presentation(
+        age: i32,
+        predicates: Vec<(String, PredicateInfo)>,
+    ) -> Result<(Presentation, PresentationRequest, Wallet)> {
+        let link_secret = crate::types::LinkSecret::new()?;
+        let (schema, cred_def, credential) = TestCredentialBuilder::default()
+            .add_attr(AGE_ATTR, &age.to_string(), &age.to_string())?
+            .build(
+                ENTROPY,
+                &link_secret,
+                LINK_SECRET_1_ID,
+                SCHEMA_ID_1.try_into().unwrap(),
+                "schema:age",
+                CRED_DEF_ID_1.try_into()?,
+                DID_ID_1,
+                None,
+            )?;
+
+        let wallet = Wallet {
+            link_secrets: vec![(LINK_SECRET_1_ID.to_string(), link_secret)]
+                .into_iter()
+                .collect(),
+            schemas: vec![(SCHEMA_ID_1.try_into()?, schema)].into_iter().collect(),
+            cred_defs: vec![(CRED_DEF_ID_1.try_into()?, cred_def)]
+                .into_iter()
+                .collect(),
+            credentials: vec![(CRED_DEF_ID_1.try_into()?, credential)]
+                .into_iter()
+                .collect(),
+        };
+
+        let requested_predicates: HashMap<_, _> = predicates.into_iter().collect();
+
+        let pres_req = PresentationRequest::PresentationRequestV1(PresentationRequestPayload {
+            nonce: Nonce::new().unwrap(),
+            name: "neg-int-test".to_string(),
+            version: "0.1.0".to_string(),
+            requested_attributes: HashMap::new(),
+            requested_predicates: requested_predicates.clone(),
+            non_revoked: None,
+        });
+
+        let requested_predicate_refs: HashSet<String> =
+            requested_predicates.keys().cloned().collect();
+
+        let present_credentials = PresentCredentials(vec![PresentCredential {
+            cred: &wallet.credentials[&CredentialDefinitionId(CRED_DEF_ID_1.to_string())],
+            timestamp: None,
+            rev_state: None,
+            requested_attributes: HashSet::new(),
+            requested_predicates: requested_predicate_refs,
+            link_secret: wallet.link_secrets.get(LINK_SECRET_1_ID),
+        }]);
+
+        let presentation = create_presentation(
+            &pres_req,
+            present_credentials,
+            None,
+            wallet
+                .link_secrets
+                .get(LINK_SECRET_1_ID)
+                .expect("link secret"),
+            &wallet.schemas,
+            &wallet.cred_defs,
+        )?;
+
+        Ok((presentation, pres_req, wallet))
+    }
+
+    #[test]
+    fn test_negative_int_lower_bound() {
+        let (presentation, pres_req, wallet) = build_age_presentation(
+            -5,
+            vec![(
+                "pred".to_string(),
+                PredicateInfo {
+                    name: AGE_ATTR.to_string(),
+                    p_type: GE,
+                    p_value: -10,
+                    restrictions: None,
+                    non_revoked: None,
+                },
+            )],
+        )
+        .unwrap();
+
+        let ok = verify_presentation(
+            &presentation,
+            &pres_req,
+            &wallet.schemas,
+            &wallet.cred_defs,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn test_negative_int_upper_bound() {
+        let (presentation, pres_req, wallet) = build_age_presentation(
+            -5,
+            vec![(
+                "pred".to_string(),
+                PredicateInfo {
+                    name: AGE_ATTR.to_string(),
+                    p_type: LT,
+                    p_value: -2,
+                    restrictions: None,
+                    non_revoked: None,
+                },
+            )],
+        )
+        .unwrap();
+
+        let ok = verify_presentation(
+            &presentation,
+            &pres_req,
+            &wallet.schemas,
+            &wallet.cred_defs,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn test_negative_int_mixed_bounds() {
+        let predicates = vec![
+            (
+                "pred".to_string(),
+                PredicateInfo {
+                    name: AGE_ATTR.to_string(),
+                    p_type: GE,
+                    p_value: -10,
+                    restrictions: None,
+                    non_revoked: None,
+                },
+            ),
+            (
+                "pred2".to_string(),
+                PredicateInfo {
+                    name: AGE_ATTR.to_string(),
+                    p_type: LT,
+                    p_value: 0,
+                    restrictions: None,
+                    non_revoked: None,
+                },
+            ),
+        ];
+        let (presentation, pres_req, wallet) =
+            build_age_presentation(-5, predicates).unwrap();
+
+        let ok = verify_presentation(
+            &presentation,
+            &pres_req,
+            &wallet.schemas,
+            &wallet.cred_defs,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn test_range_extremes_ge_min() {
+        let min_i32 = i32::MIN;
+        let predicates = vec![
+            (
+                "pred".to_string(),
+                PredicateInfo {
+                    name: AGE_ATTR.to_string(),
+                    p_type: GE,
+                    p_value: min_i32,
+                    restrictions: None,
+                    non_revoked: None,
+                },
+            ),
+        ];
+        let (presentation, pres_req, wallet) =
+            build_age_presentation(min_i32, predicates).unwrap();
+
+        let ok = verify_presentation(
+            &presentation,
+            &pres_req,
+            &wallet.schemas,
+            &wallet.cred_defs,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn test_range_extremes_le_max() {
+        let max_i32 = i32::MAX;
+        let predicates = vec![(
+            "pred".to_string(),
+            PredicateInfo {
+                name: AGE_ATTR.to_string(),
+                p_type: LE,
+                p_value: max_i32,
+                restrictions: None,
+                non_revoked: None,
+            },
+        )];
+        let (presentation, pres_req, wallet) =
+            build_age_presentation(max_i32, predicates).unwrap();
+
+        let ok = verify_presentation(
+            &presentation,
+            &pres_req,
+            &wallet.schemas,
+            &wallet.cred_defs,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(ok);
     }
 }

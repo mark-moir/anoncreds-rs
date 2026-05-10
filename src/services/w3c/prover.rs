@@ -1,22 +1,28 @@
-use crate::data_types::cred_def::{CredentialDefinition, CredentialDefinitionId};
-use crate::data_types::pres_request::PresentationRequestPayload;
-use crate::data_types::schema::{Schema, SchemaId};
-use crate::data_types::w3c::credential::W3CCredential;
-use crate::data_types::w3c::presentation::W3CPresentation;
-use crate::error::Result;
-use crate::types::{
-    CredentialRequestMetadata, CredentialValues, LinkSecret, PresentCredential, PresentCredentials,
-    PresentationRequest, RevocationRegistryDefinition,
-};
-use crate::utils::validation::Validatable;
+#[cfg(not(feature = "vca"))]
+use version_specific_imports::*;
 
-use crate::data_types::w3c::VerifiableCredentialSpecVersion;
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub(crate) use crate::data_types::cred_def::{CredentialDefinition, CredentialDefinitionId};
+    pub(crate) use crate::data_types::cred_request::CredentialRequestMetadata;
+    pub(crate) use crate::data_types::credential::CredentialValues;
+    pub(crate) use crate::data_types::link_secret::LinkSecret;
+    pub(crate) use crate::data_types::rev_reg_def::RevocationRegistryDefinition;
+    pub(crate) use crate::data_types::schema::{Schema, SchemaId};
+    pub(crate) use crate::data_types::w3c::presentation::W3CPresentation;
+    pub(crate) use crate::data_types::w3c::proof::DataIntegrityProof;
+    pub(crate) use crate::data_types::w3c::VerifiableCredentialSpecVersion;
+    pub(crate) use crate::prover::{CLCredentialProver, CLProofBuilder, PresentCredentials};
+    pub(crate) use crate::utils::validation::Validatable;
+    pub(crate) use std::collections::HashMap;
+}
+
+use crate::error::Result;
+use crate::data_types::pres_request::PresentationRequestPayload;
+use crate::data_types::w3c::credential::W3CCredential;
 use crate::data_types::w3c::credential_attributes::CredentialSubject;
-use crate::data_types::w3c::proof::{
-    CredentialPresentationProofValue, DataIntegrityProof, PresentationProofValue,
-};
-use crate::prover::{CLCredentialProver, CLProofBuilder};
-use std::collections::HashMap;
+use crate::data_types::w3c::proof::{CredentialPresentationProofValue, PresentationProofValue};
+use crate::types::{PresentCredential, PresentationRequest};
 
 /// Process an incoming credential in W3C form as received from the issuer.
 ///
@@ -92,6 +98,7 @@ use std::collections::HashMap;
 ///                            None
 ///                            ).expect("Unable to process the credential");
 /// ```
+#[cfg(not(feature = "vca"))]
 pub fn process_credential(
     w3c_credential: &mut W3CCredential,
     cred_request_metadata: &CredentialRequestMetadata,
@@ -132,6 +139,7 @@ pub fn process_credential(
 }
 
 /// Create W3C presentation
+#[cfg(not(feature = "vca"))]
 pub fn create_presentation(
     pres_req: &PresentationRequest,
     credentials: PresentCredentials<W3CCredential>,
@@ -262,4 +270,189 @@ fn build_credential_attributes<'p>(
     }
 
     Ok(attributes)
+}
+
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    use super::*;
+    use crate::{
+        data_types::{
+            cred_def::{CredentialDefinition, CredentialDefinitionId},
+            credential::Credential,
+            schema::{Schema, SchemaId},
+            w3c::{
+                credential::W3CCredential,
+                presentation::W3CPresentation,
+                proof::DataIntegrityProof,
+                proof::DataIntegrityProofType,
+                proof::DataIntegrityProofValue::*,
+                proof::ProofPurpose,
+                VerifiableCredentialSpecVersion,
+            },
+        },
+        error::{Error, ErrorKind, Result},
+        types::{CredentialRequestMetadata, LinkSecret, PresentCredentials, RevocationRegistryDefinition},
+        utils::validation::Validatable,
+        VCA_API,
+    };
+    use crate::cl::{AggregatedProof, PrimaryCredentialSignature, SubProof};
+    use crate::prover::unblind_blinded_signature;
+    use crate::prover::vca::{create_cred_reqs_and_shared_params, prepare_proof_arguments_vca};
+    use credx::vca::api::ProofMode::{self};
+    use crate::w3c::credential_conversion::credential_from_w3c;
+    use std::collections::HashMap;
+
+    pub fn process_credential(
+        w3c_credential: &mut W3CCredential,
+        cred_request_metadata: &CredentialRequestMetadata,
+        link_secret: &LinkSecret,
+        cred_def: &CredentialDefinition,
+        rev_reg_def: Option<&RevocationRegistryDefinition>,
+    ) -> Result<()> {
+        trace!("process_w3c_credential >>> credential: {:?}, cred_request_metadata: {:?}, link_secret: {:?}, cred_def: {:?}, rev_reg_def: {:?}",
+               w3c_credential, cred_request_metadata, secret!(&link_secret), cred_def, rev_reg_def);
+
+        let proof = w3c_credential.get_mut_data_integrity_proof()?;
+        let mut credential_signature = proof.get_credential_signature_proof()?.clone();
+
+        let sig = unblind_blinded_signature(
+            "w3c.prover.process_credential",
+            credential_signature.signature.p_credential.signature.clone(),
+            cred_request_metadata,
+            cred_def,
+            credential_signature.signature.r_credential.clone())?;
+
+
+        credential_signature.signature.p_credential = PrimaryCredentialSignature { signature: sig };
+
+        *proof = DataIntegrityProof::new_credential_proof(&credential_signature)?;
+
+        trace!("w3c/prover/process_credential <<< ");
+
+        Ok(())
+    }
+
+    pub fn create_presentation(
+        pres_req: &PresentationRequest,
+        credentials: PresentCredentials<W3CCredential>,
+        link_secret: &LinkSecret,
+        schemas: &HashMap<SchemaId, Schema>,
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        version: Option<VerifiableCredentialSpecVersion>,
+    ) -> Result<W3CPresentation> {
+        trace!(
+            "create_w3c_presentation >>> credentials: {:?}, pres_req: {:?}, credentials: {:?}, \
+            link_secret: {:?}, schemas: {:?}, cred_defs: {:?}, version: {:?}",
+            credentials,
+            pres_req,
+            credentials,
+            secret!(&link_secret),
+            schemas,
+            cred_defs,
+            version
+        );
+
+        if credentials.is_empty() {
+            return Err(err_msg!("No credential mapping"));
+        }
+        // check for duplicate referents
+        credentials.validate()?;
+
+        let presentation_request = pres_req.value();
+
+        let mut verifiable_credentials: Vec<W3CCredential> = Vec::with_capacity(credentials.len());
+        let mut pres_verification_method = String::new();
+
+        // Note: unlike V1, VCA does not need SubProofs
+        for present in credentials.0.iter() {
+            let credential_attributes = build_credential_attributes(presentation_request, present)?;
+            let credential_proof = present.cred.get_credential_signature_proof()?;
+            let proof = CredentialPresentationProofValue {
+                schema_id: credential_proof.schema_id.to_owned(),
+                cred_def_id: credential_proof.cred_def_id.to_owned(),
+                rev_reg_id: credential_proof.rev_reg_id.to_owned(),
+                timestamp: present.timestamp,
+                sub_proof: SubProof,  // Placeholder, VCA does not use SubProofs
+            };
+            let proof = DataIntegrityProof::new_credential_presentation_proof(&proof)?;
+            let credential = W3CCredential::derive(credential_attributes, proof, present.cred);
+            verifiable_credentials.push(credential);
+            // Temporary hack - use `cred_def_id` verification_method for presentation
+            pres_verification_method = credential_proof.cred_def_id.to_string();
+        }
+
+        let proof_mode = ProofMode::TestBackend;
+        let payload = pres_req.value();
+        let nonce = Some(payload.nonce.as_ref().to_owned());
+
+        // Convert credentials to AnonCreds ones so we can use existing methods to create the proof
+        let creds: Vec<Credential> = credentials.0
+            .iter()
+            .map(|w3c| credential_from_w3c(w3c.cred))
+            .collect::<Result<Vec<_>>>()?;
+
+        let ac_present_credentials: Vec<PresentCredential<Credential>> = credentials.0
+            .iter()
+            .zip(creds.iter())
+            .map(|(w3c, cred)| PresentCredential {
+                cred,
+                timestamp: w3c.timestamp,
+                rev_state: w3c.rev_state,
+                requested_attributes: w3c.requested_attributes.clone(),
+                requested_predicates: w3c.requested_predicates.clone(),
+                link_secret: None
+            })
+            .collect();
+
+        let pres_creds = PresentCredentials(ac_present_credentials);
+
+        let (requested_proof, args) = prepare_proof_arguments_vca(
+            "w3c.prover.create_presentation",
+            pres_req,
+            cred_defs,
+            link_secret,
+            pres_creds,
+            None,
+        )?;
+
+        let (cred_reqs, shared_params) = create_cred_reqs_and_shared_params(
+            "w3c.prover.create_presentation",
+            pres_req.value(),
+            cred_defs,
+            &args.identifiers,
+            &args.revocation_info,
+            &requested_proof,
+        )?;
+
+        let warnings_and_data = (VCA_API.create_proof)(
+            &cred_reqs,
+            &shared_params,
+            &args.signatures_and_data,
+            proof_mode,
+            nonce,
+        )
+        .map_err(|e| Error::from_msg(ErrorKind::VcaError, format!("{:?}", e)))?;
+
+        let proof = DataIntegrityProof {
+            type_: DataIntegrityProofType::DataIntegrityProof,
+            proof_purpose: ProofPurpose::Authentication,
+            verification_method: pres_verification_method,
+            proof_value: Presentation(PresentationProofValue{
+                aggregated: AggregatedProof {proof:  warnings_and_data}
+            }),
+            challenge: None
+        };
+
+        let presentation = W3CPresentation::new(verifiable_credentials, proof, version.as_ref(),
+                                                args.identifiers, requested_proof);
+
+        trace!(
+            "create_w3c_presentation <<< presentation: {:?}",
+            secret!(&presentation)
+        );
+
+        Ok(presentation)
+    }
 }

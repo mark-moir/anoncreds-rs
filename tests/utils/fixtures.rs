@@ -20,11 +20,20 @@ use anoncreds::{
 
 use super::storage::ProverWallet;
 
+#[cfg(not(feature="vca"))]
+pub const AGE_ATTR_NAME: &'static str = "age";
+#[cfg(not(feature="vca"))]
+pub const AGE_ATTR_NAME_UPPER: &'static str = "AGE";
+#[cfg(feature="vca")]
+pub const AGE_ATTR_NAME: &'static str = "age_ctint";
+#[cfg(feature="vca")]
+pub const AGE_ATTR_NAME_UPPER: &'static str = "AGE_CTINT";
+
 // Government credential related fixtures
 pub const GVT_SCHEMA_NAME: &str = "Government Schema";
 pub const GVT_SCHEMA_ID: &str = "schema:government";
 pub const GVT_SCHEMA_VERSION: &str = "1.0";
-pub const GVT_SCHEMA_ATTRIBUTES: &[&str; 5] = &["id", "name", "age", "sex", "height"];
+pub const GVT_SCHEMA_ATTRIBUTES: &[&str; 5] = &["id", "name", AGE_ATTR_NAME, "sex", "height"];
 
 pub const GVT_CRED_DEF_ID: &str = "creddef:government";
 pub const GVT_CRED_DEF_TAG: &str = "govermenttag";
@@ -208,7 +217,7 @@ pub fn credential_values(name: &str) -> MakeCredentialValues {
                 .add_raw("height", "175")
                 .expect("Error encoding attribute");
             gvt_cred_values
-                .add_raw("age", "28")
+                .add_raw(AGE_ATTR_NAME, "28")
                 .expect("Error encoding attribute");
             gvt_cred_values
         }
@@ -237,7 +246,7 @@ pub fn raw_credential_values(name: &str) -> MakeCredentialAttributes {
             gvt_cred_values.add("sex", "male");
             gvt_cred_values.add("name", "Alex");
             gvt_cred_values.add("height", "175");
-            gvt_cred_values.add("age", "28");
+            gvt_cred_values.add(AGE_ATTR_NAME, "28");
             gvt_cred_values
         }
         EMP_CRED => {

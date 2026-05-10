@@ -8,6 +8,7 @@ use serde::de::{Error, SeqAccess};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 use serde_json::Value;
 
+#[derive(Clone)]
 pub struct Nonce {
     strval: String,
     native: CryptoNonce,
@@ -62,7 +63,8 @@ impl Nonce {
     }
 
     pub fn try_clone(&self) -> Result<Self, ConversionError> {
-        Self::from_dec(self.strval.clone())
+        // Derive-based clone avoids re-parsing decimal strings and keeps strval/native in sync.
+        Ok(self.clone())
     }
 }
 

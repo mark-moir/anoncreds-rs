@@ -224,6 +224,7 @@ pub fn credential_from_w3c(w3c_credential: &W3CCredential) -> Result<Credential,
     Ok(credential)
 }
 
+#[cfg(not(feature = "vca"))]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

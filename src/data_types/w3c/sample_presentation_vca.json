@@ -1,0 +1,90 @@
+{
+  "@context": [
+    "https://www.w3.org/2018/credentials/v1",
+    "https://w3id.org/security/data-integrity/v2",
+    {
+      "@vocab": "https://www.w3.org/ns/credentials/issuer-dependent#"
+    }
+  ],
+  "type": [
+    "VerifiablePresentation"
+  ],
+  "verifiableCredential": [
+    {
+      "@context": [
+        "https://www.w3.org/2018/credentials/v1",
+        "https://w3id.org/security/data-integrity/v2",
+        {
+          "@vocab": "https://www.w3.org/ns/credentials/issuer-dependent#"
+        }
+      ],
+      "type": [
+        "VerifiableCredential"
+      ],
+      "issuer": "issuer:id/path=bar",
+      "credentialSubject": {
+        "name": "Alex",
+        "age_ctint": true,
+        "height": 175
+      },
+      "proof": {
+        "cryptosuite": "anoncreds-2023",
+        "type": "DataIntegrityProof",
+        "proofPurpose": "assertionMethod",
+        "verificationMethod": "creddef:government",
+        "proofValue": "ukgKDqXNjaGVtYV9pZLFzY2hlbWE6Z292ZXJubWVudKtjcmVkX2RlZl9pZLJjcmVkZGVmOmdvdmVybm1lbnSpc3ViX3Byb29mkA"
+      },
+      "issuanceDate": "2025-09-12T03:49:46.139737Z"
+    }
+  ],
+  "proof": {
+    "cryptosuite": "anoncreds-2023",
+    "type": "DataIntegrityProof",
+    "proofPurpose": "authentication",
+    "verificationMethod": "creddef:government",
+    "proofValue": "ukgOBqmFnZ3JlZ2F0ZWSBpXByb29mgqh3YXJuaW5nc5CvZGF0YUZvclZlcmlmaWVygrNyZXZlYWxlZElkeHNBbmRWYWxzgbFDcmVkZW50aWFsTGFiZWwtMIIEgqN0YWemRFZUZXh0qGNvbnRlbnRz2U05OTI2Mjg1NzA5ODA1NzcxMDMzODMwNjk2NzYwOTU4ODQxMDAyNTY0ODYyMjMwODM5NDI1MDY2Njg0OTY2NTUzMjQ0ODYxMjIwMjg3NAKCo3RhZ6ZEVlRleHSoY29udGVudHOjMTc1pXByb29m2g5QbzJad2NtOXZabk9qZUNGU1lXNW5aVk4wWVhSbGJXVnVkRU55WldSbGJuUnBZV3hNWVdKbGJDMHdMVEdoWlZKaGJtZGxvbUpwWkhnaFVtRnVaMlZUZEdGMFpXMWxiblJEY21Wa1pXNTBhV0ZzVEdGaVpXd3RNQzB4WlhCeWIyOW1XUVFBcVovRERIWUthR3IvbGlmL1J5b1V3NGdkNmk5amN0ZHZ2RkRMUE5rL0NSN1k3N0VOc1JyaE9PSmQzOVFwbUlaTHFLb3ZjV0VNejZxd3AwMkZqd2NVYnIrNmxzNE0rNi9VWFhnYWgrRUxJZkV6djAyeElXak96WGtoYXcwVVJ3aEt0aXJFcmdsNXdiakZ1ZkZRN2RRaDgvbHRPWDg0K1JuZnEvUFNoYkdPeWJkeDNRRzVOSmluV2hzaU9sZ09ldEx4bDg5OEVBWGthZEVFU1BXMmQ0bmlZaHFSY2VHdGtsV3pLSUZTdUZuT2xMcnd2SkVmbUEvQk9KOExDNCt1YUxPSlRNb3ZOREp5NGx3Q3FJSHpoNktGUFdMSFNLYWp4RTluRFNLVTE2YThUOUZ2U3kwelFIbG52emFxTkpRWnZHekI4YzRWVGFtaUpEeEh0MmdlUURoNnhUaTMvcm9zQUFiS1FiYjhtd0xqclVTY2lSS0JwSnFmY0V5ZTUzWW5aNW16WjJnLzNKeVRSYTR1aVo5RWY1cVc3Rk5jOHV0UU1hMEFxbzUzNFVsOWlEWW04S0NoQ0Q0czg3N1NSLytpcHJPV09CaDNRTU53L2RtR3FaM0M0NWZpaUpQZXJDUGFjZ3RHeUJmNjZmSjYyTFZ3RnRSZ1p0eVFzaElaU3JqbVdOMlp6Z1ljc3lPL285cTFzM1BHVE1CTUlwWDlwMjRZSlVqbmxyRmNBNy9hSW9pbHNJdDRaQXExdWQvVE5pc1J6eFdZeEZJMTR5V2FTemlnUElPa05obHkvTEVlenpsUTNKQW9UOUJ6VmRtNmFIMjI2VjdrMXJFbDMrcGVRNTMxTUhlSlNNcVJHaFNRdHh5UzFJVHVBOVowcmFYUDZDTHBUQ0VqK3Y2WFhya0ZzaGx5QmJQQ0o1ZW1UWWwyczRtU3hCRit0MnhiZngxeHNpa2VtWU5yM3Q2M2RxYjgzc0RQQ3NpbWFrYWVqbXg0NVlCRExxMTdwNWhZc05TcHA4Q3ovSUhKRmZiazlDbng3S1hxR0VJTm1uVE5TSk9vTDRGRFBvWEdOaTdEam9sZFVrTEVIYTc0MFdrRnloVnBBSW9xTGNCZ3hvMmw2Y1FqYlZQVHB4U0tURE02K29XSjBtNUJUR0h1WSsrd0pmd29iZU9STnZWOVdqelVVcWZWMURWNy9BUEdBeUtnc2VVM2dMZmczcWM4aEJWZVhvcndXL2tGZUdpalBkVGxjSVpDVXltbVhuQjZGeURPL3R0NGtFZC9lbTd0eGQ2SDBxTzhTbVM4cysxNm81UTZaS1JlUUhJMjBGSDRIMm9RMkF3Smwxa1pabXpkTVRDYXFlUDdiRno2SThqb2duc3Jvc0NSZkNoYm9OdTM0SUlEcUliQ0xIT3pOMDBIQ1FBZEY5K2Q3Zkk4Qi93NlJCUnZZY094aGpFYjZBaHY3OWN2MnFobXgyYVJZWDVvcHp4dkNaTnlEUmx3SjZkUk80NENoMnR2Zks1OGJqN0poWmFHSTNpU2dwcy9kU3ZRL0N6dnRrY1g4ZGw3OEdyRExTOHh6SVdvbytpSFRHOXIveUlHQlIwdmp4RUpNV3plcUNjTjZ0VXJjcWVBTG0rbVNkTnVjQ0lLakVMRWtjVEZ5ZUZwMnBYMHNQZEpYVDVhdEllRW5VRGR4UzNOQjNYb0tWcHd0RVNrR2NLMWo3WUdrY3BqdDJ4andqOEtjV05URHVRSzBZekIzdENPcVVDc2t0bGNicTF4aHhnbEF2R3RZNUFMWXlObzNreWFJekU2NEttTGl0UXkxSEdpQXdydDVnRE1SM2dlVTNSdGRFbGtVSEpsWm1sNExVTnlaV1JsYm5ScFlXeE1ZV0psYkMwd29XbFRhV2R1WVhSMWNtV2pZbWxrZUI1VGRHMTBTV1JRY21WbWFYZ3RRM0psWkdWdWRHbGhiRXhoWW1Wc0xUQnlaR2x6WTJ4dmMyVmtYMjFsYzNOaFoyVnpvZ0tZSUJoUUdHTVlqeGpYR0Y0WVd4aCtHTk1ZWFJqR0dDVVl0aGhJR0NRWWJoaTJHTzRZN3hpcUdCNFlzeElZOHhqWEdFd0lHUGNZL1JoYkZ4aFdHUG9FbUNBWUh4aVdEeGhnR0RBWWRoZytHSFlZTFJqTkRoanZHSGdZN3hqS0dHVUtHT2tZM2hqMEdERVJHRGNZWlJqbkdKUVlneGpnR1BVWXVBMEpZM0J2YTZSbFlWOWlZWEtZTUJpTkdIY1lKZ1FZb1JpQUdNWUZHRlVZV1Jqd0NSaXRHQzhZUlJnZEdHTVlzeGlTR0owWVV4aGNHTUVGR0RJWVZ4ajdHT2dZa0JoaEdDZ1l6eGkxR0xRWU5CaHJHTzBZSXhnWUdFMFlsaGo2RlJpekdFMFlrUmlkR0p4bFlsOWlZWEtZTUJpSUdHTVlXQmpUR0pvT0JSaHBHQ0FZTFJoY0NCZ3dHRWtZTVJpZ0dEZ1l4eGdwR05RWUdoZ3FHS3dZb0JoTkdDa1kyZ1lZUkJoMEdHd1l2aGpVR0w4WW9SaXhHTDhZU0JoS0dQd1lSUmpjR0ZZWVVSaTlHUDhZSnhnMFlYU1lNQmlOR0pRWU54aGhHQ2tZb2hqcEdIOFlUd2tZU0JpaUdEWUFHS1VZYUJoSEdLNFljaGh1R0xnWXdCZy9HRVVZZ0JqL0dLY0tHUG9ZWXhqekZ4aHpHRUFZb3hpRUdGSVloaGg4R0tRWXpSanBBUmhPR0tjWTBSakdHSHBsY0hKdmIyYUhtQ0FTR0JvR0dNa0dHR0VZMVJqV0NoajhHUDhZS3hoREdQOFlmaGk0R0hFWVRSaEpHT1VZM3hpcEdFRVk5QUVZeXhpNEdGTUhHTm9ZYkJoVm1DQVlOUmk3R05rWTloakFHSG9Zb3hoM0dFY1lkQmc5R05ZWWV4aDlHQ2tZdVJoSEJ4aE9HTUFZT2hpOEdPSVk4eGk3R01RRUdMWVlYQmlMR1A4WXFaZ2dHRk1ZYkJNWW5CaDZHR0VZaXhnZUNSaHhGQmpHR0Y4WVhSamFHQjBZbmhqMEdOUVlQQmo0R0lNWXhSaXRHT3dZSFJoZEdFb05HRmNZMVJXWUlCZ3RHQ1FZeHdBWUt4aG5HSDRZL2dBWUxoZ1lHQ1lZWlJqZkdEY1lXQmhuR0tnWWtoZ1pHQzhZWnhqc0dPRVlPQmg2R09ZUkdJa1lMUmk3R09TWUlCWVlRaGhLR1BnWXpCamdHTE1ZWndvWUdSZ3JHTmNZNVJqTkdFY1lPZ2tZYUJqUUJ4aU9HSElZYVJoRkdESVlQeGpMR000WWl4aUZHTk1ZZHBnZ0dFc1llaGd1R0tRWWx4aHRHRG9ZZnhnc0dGc1lRUmc1R0lzWTVSaHRHSXNZZnhoYUdFY1lhQmlSR0dZWUhoaTlFUmgxR0tjWVB4ZzRHTk1ZUmhDWUlCZ2NHUDBWQmhoRkdHb1lxeGliR0tFWWNSaXBHRFFBRXhoUkdNVVlQUmpWR0kwWXFoaGhFUmluR0pzWXloaXdHTDhZYXhpYUdITVl2UmpxZUNaRGIyMXRhWFJ0Wlc1MFUzUmhkR1Z0Wlc1MFEzSmxaR1Z1ZEdsaGJFeGhZbVZzTFRBdE1hRnFRMjl0YldsMGJXVnVkS05pYVdSNEprTnZiVzFwZEcxbGJuUlRkR0YwWlcxbGJuUkRjbVZrWlc1MGFXRnNUR0ZpWld3dE1DMHhhbU52YlcxcGRHMWxiblNZTUJpbkdQY1l3eGcrR0lvWXhoaXRHS1VZZGhpb0dFY1l0Qk1ZWEJodUNSZ3dHRXdZcXhqdkdJVUpHTjRZUmhBTEdGOFkyaFlZdFJpMEdMMFlyaGpWR0QwWTBSaDZHREFZTGhoQUdMTVlkQmpwR0dZWXN4ZzRHTkVZaTIxaWJHbHVaR1Z5WDNCeWIyOW1tQ0FZY2hnaEdJb1lxUmhmR0hnWXBSallHSjhQR0RnWVpoandHRThZVEJpc0dERVlmUmlwR0prWVNoaHNHTW9ZTWhneUdHNFl2eGpWR0drWWpBQVlSR2xqYUdGc2JHVnVaMldZSUJocEdHQVlPaGgyR0x3WXVSaUhHSkVZT3hpZEdDNFkzQmozR05FWTJoZ3BHSXNZN3hpUkFoam5HRzBZMVJqSEdJb1lieGpOR0RZWTFSaC9HRG9ZbVhKa2FYTmpiRzl6WldSZmJXVnpjMkZuWlhPQmduZ2VVM1J0ZEVsa1VISmxabWw0TFVOeVpXUmxiblJwWVd4TVlXSmxiQzB3Z29Kc1FYUjBjbEJ5WldacGVDMHlvV1pJWVhOb1pXU2laWFpoYkhWbGd4Z3hHRGNZTlc1d2NtbHVkRjltY21sbGJtUnNlZldDYkVGMGRISlFjbVZtYVhndE5LRm1TR0Z6YUdWa29tVjJZV3gxWlpoTkdEa1lPUmd5R0RZWU1oZzRHRFVZTnhnd0dEa1lPQmd3R0RVWU54ZzNHREVZTUJnekdETVlPQmd6R0RBWU5oZzVHRFlZTnhnMkdEQVlPUmcxR0RnWU9CZzBHREVZTUJnd0dESVlOUmcyR0RRWU9CZzJHRElZTWhnekdEQVlPQmd6R0RrWU5CZ3lHRFVZTUJnMkdEWVlOaGc0R0RRWU9SZzJHRFlZTlJnMUdETVlNaGcwR0RRWU9CZzJHREVZTWhneUdEQVlNaGc0R0RjWU5HNXdjbWx1ZEY5bWNtbGxibVJzZWZVPQ"
+  },
+  "identifiers": [
+    {
+      "schema_id": "schema:government",
+      "cred_def_id": "creddef:government",
+      "rev_reg_id": null,
+      "timestamp": null
+    }
+  ],
+  "requestedProof": {
+    "revealed_attrs": {
+      "attr1_referent": {
+        "sub_proof_index": 0,
+        "raw": "Alex",
+        "encoded": "99262857098057710338306967609588410025648622308394250666849665532448612202874"
+      }
+    },
+    "revealed_attr_groups": {
+      "attr3_referent": {
+        "sub_proof_index": 0,
+        "values": {
+          "name": {
+            "raw": "Alex",
+            "encoded": "99262857098057710338306967609588410025648622308394250666849665532448612202874"
+          },
+          "height": {
+            "raw": "175",
+            "encoded": "175"
+          }
+        }
+      }
+    },
+    "self_attested_attrs": {},
+    "unrevealed_attrs": {
+      "attr2_referent": {
+        "sub_proof_index": 0
+      }
+    },
+    "predicates": {
+      "predicate1_referent": {
+        "sub_proof_index": 0
+      }
+    }
+  }
+}

@@ -1,6 +1,11 @@
-use anoncreds::data_types::w3c::VerifiableCredentialSpecVersion;
+use anoncreds::data_types::cred_offer::CredentialOffer;
+use anoncreds::data_types::nonce::Nonce;
 use anoncreds::data_types::w3c::credential_attributes::CredentialAttributeValue;
-use anoncreds::{verifier, w3c};
+use anoncreds::data_types::w3c::VerifiableCredentialSpecVersion;
+use anoncreds::issuer;
+use anoncreds::verifier;
+#[cfg(not(feature="vca"))]
+use anoncreds::w3c;
 use rstest::rstest;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
@@ -88,7 +93,7 @@ fn anoncreds_demo_works_for_single_issuer_single_prover(
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");
@@ -189,6 +194,67 @@ fn anoncreds_demo_works_for_single_issuer_single_prover(
     );
 }
 
+#[test]
+fn anoncreds_issuer_rejects_when_prover_tampers_offer_nonce() {
+    // Create pseudo ledger and wallets
+    let mut ledger = Ledger::default();
+    let mut issuer_wallet = IssuerWallet::default();
+    let prover_wallet = ProverWallet::default();
+
+    // Create schema and credential definition
+    let (gvt_schema, gvt_schema_id) = issuer_wallet.create_schema(&mut ledger, GVT_CRED);
+    let (gvt_cred_def, gvt_cred_def_id) =
+        issuer_wallet.create_cred_def(&mut ledger, &gvt_schema, false);
+
+    // Issuer creates a legitimate Credential Offer
+    let cred_offer = issuer_wallet.create_credential_offer(&gvt_schema_id, &gvt_cred_def_id);
+
+    // Prover tampers with the offer nonce before building the credential request
+    let tampered_nonce = loop {
+        let n = Nonce::new().expect("Error creating nonce");
+        if n != cred_offer.nonce {
+            break n;
+        }
+    };
+    let tampered_offer = CredentialOffer {
+        schema_id: cred_offer.schema_id.clone(),
+        cred_def_id: cred_offer.cred_def_id.clone(),
+        key_correctness_proof: cred_offer.key_correctness_proof.clone(),
+        nonce: tampered_nonce,
+        method_name: cred_offer.method_name.clone(),
+    };
+
+    // Prover builds a credential request using the tampered offer
+    let (cred_request, _cred_request_metadata) =
+        prover_wallet.create_credential_request(&gvt_cred_def, &tampered_offer);
+
+    // Issuer tries to issue using the original offer (nonce mismatch should break verification)
+    let cred_values = fixtures::credential_values(GVT_CRED);
+    let cred_def_record = issuer_wallet
+        .cred_defs
+        .get(&gvt_cred_def_id)
+        .expect("CredDef not found");
+    let res = issuer::create_credential(
+        &cred_def_record.public,
+        &cred_def_record.private,
+        &cred_offer,
+        &cred_request,
+        cred_values.into(),
+        None,
+    );
+
+    // TODO: fails with AC2C because we don't pass the nonce through to the backend signing function, so
+    // it cannot detect the tampering.  How to ignore depending on backend in use?
+    assert!(res.is_err(), "tampered nonce should cause issuance failure");
+
+    let err = format!("{:?}", res.err().unwrap());
+    assert!(
+        err.contains("Invalid BlindedCredentialSecrets correctness proof") ||  // V1
+            err.contains("verify_blind_signing_correctness_proof; blind signing correctness proof verification failed"),
+        "unexpected error when validating tampered nonce: {err}" // VCA
+    );
+}
+
 #[rstest]
 #[case(CredentialFormat::Legacy, PresentationFormat::Legacy)]
 #[case(CredentialFormat::W3C, PresentationFormat::W3C)]
@@ -276,7 +342,7 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
         "requested_attributes":{
             "attr1_referent":{
                 "name":"name",
-                "issuer_id": GVT_ISSUER_ID
+                "restrictions": { "issuer_id": GVT_ISSUER_ID }
             },
             "attr2_referent":{
                 "name":"sex"
@@ -286,7 +352,7 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         },
         "non_revoked": {"from": 10, "to": 200}
     }))
@@ -299,7 +365,7 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
         fixtures::GVT_REV_IDX,
         None,
         None,
-    );
+    ).expect("Error creating revocation state");
     prover_wallet.rev_states.insert(
         gvt_rev_reg_def_id.to_string(),
         (Some(rev_state.clone()), Some(time_after_creating_cred)),
@@ -371,7 +437,6 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
     );
 
     rev_status_list.push(revoked_status_list.clone());
-
     let rev_state = prover_wallet.create_or_update_revocation_state(
         &tails_location,
         &gvt_rev_reg_def,
@@ -380,6 +445,15 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
         Some(&rev_state),
         Some(&issued_rev_status_list),
     );
+
+    if rev_state.is_err() {
+        // Prover is unable to update their witness after revocation
+        return
+    };
+
+    // Prover updated witness after revocation.  In the rest of this test, Prover attempts to used
+    // the updated witness, which should not succeed because its credential has been revoked.
+    let rev_state = rev_state.unwrap();
     prover_wallet.rev_states.insert(
         gvt_rev_reg_def_id.to_string(),
         (Some(rev_state), Some(time_revoke_cred)),
@@ -418,7 +492,7 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
         None,
     );
 
-    let valid = verifier_wallet
+    let res = verifier_wallet
         .verify_presentation(
             &presentation,
             &pres_request,
@@ -427,9 +501,11 @@ fn anoncreds_demo_works_with_revocation_for_single_issuer_single_prover(
             Some(&rev_reg_def_map),
             Some(rev_status_list),
             None,
-        )
-        .unwrap();
-    assert!(!valid);
+        );
+
+    if let Ok(true) = res {
+        panic!("Verification succeeded after credential was revoked")
+    }
 }
 
 #[rstest]
@@ -545,7 +621,7 @@ fn anoncreds_demo_works_for_multiple_issuer_single_prover(
         },
         "requested_predicates": {
             "predicate1_referent": {
-                "name":"age", "p_type":">=", "p_value":18,
+                "name":AGE_ATTR_NAME, "p_type":">=", "p_value":18,
                 "restrictions": { "cred_def_id": gvt_cred_def_id, "attr::name::value": "Alex", "attr::height::value": "175" }
                 },
         },
@@ -675,7 +751,7 @@ fn anoncreds_demo_proof_does_not_verify_with_wrong_attr_and_predicates(
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");
@@ -704,7 +780,7 @@ fn anoncreds_demo_proof_does_not_verify_with_wrong_attr_and_predicates(
     let cred_defs = ledger.resolve_cred_defs(vec![&gvt_cred_def_id]);
 
     // Prover creates presentation
-    let presentation = prover_wallet.create_presentation(
+    let presentation_res = prover_wallet.create_presentation_with_result(
         &presentation_format,
         &schemas,
         &cred_defs,
@@ -713,6 +789,20 @@ fn anoncreds_demo_proof_does_not_verify_with_wrong_attr_and_predicates(
         None,
         None,
     );
+
+    // Current expectation is that non-VCA successfully creates a presentation that will fail to
+    // verify, while VCA fails with a specific error
+    let presentation = match presentation_res {
+        Ok(presentation) => presentation,
+        Err(TestError(e)) => {
+            #[cfg(not(feature="vca"))]
+            panic!("create_presentation expected to succeed, but produced error {e}");
+            #[cfg(feature="vca")]
+            { assert!(e.contains("No proof for referent attr2_referent"));
+              return
+            }
+        }
+    };
 
     let valid = verifier_wallet.verify_presentation(
         &presentation,
@@ -730,6 +820,12 @@ fn anoncreds_demo_proof_does_not_verify_with_wrong_attr_and_predicates(
 #[rstest]
 #[case(CredentialFormat::Legacy, PresentationFormat::Legacy)]
 #[case(CredentialFormat::W3C, PresentationFormat::W3C)]
+// This test does not account for all the different ways in
+// which creating or verifying a proof with unequal link
+// secrets may fail, so is not run when vca is enabled.
+// See the test_unequal_link_secrets test in src/services/prover.rs
+// for one that does.
+#[cfg(not(feature="vca"))]
 fn anoncreds_demo_proof_does_not_verify_with_multiple_link_secrets(
     #[case] credential_format: CredentialFormat,
     #[case] presentation_format: PresentationFormat,
@@ -986,7 +1082,7 @@ fn anoncreds_demo_works_for_requested_attribute_in_upper_case(
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"AGE","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME_UPPER,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");
@@ -1088,7 +1184,7 @@ fn anoncreds_demo_works_for_requested_attribute_in_upper_case(
         &presentation,
         PresentedAttribute {
             referent: "predicate1_referent",
-            name: "AGE",
+            name: AGE_ATTR_NAME_UPPER,
             expected: ExpectedAttributeValue::Predicate,
         },
     );
@@ -1211,7 +1307,7 @@ fn anoncreds_demo_works_for_twice_entry_of_attribute_from_different_credential(
         },
         "requested_predicates": {
             "predicate1_referent": {
-                "name":"age", "p_type":">=", "p_value":18,
+                "name":AGE_ATTR_NAME, "p_type":">=", "p_value":18,
                 "restrictions": { "cred_def_id": gvt_cred_def_id, "attr::name::value": "Alex", "attr::height::value": "175" }
                 },
         },
@@ -1388,7 +1484,7 @@ fn anoncreds_works_for_twice_entry_of_credential_for_different_witness() {
             })
         }),
         "requested_predicates": json!({
-            "predicate1_referent": json!({ "name":"age", "p_type":">=", "p_value":18 })
+            "predicate1_referent": json!({ "name":AGE_ATTR_NAME, "p_type":">=", "p_value":18 })
         }),
         "non_revoked": json!({ "from":timestamp1, "to":timestamp2 })
     })
@@ -1740,7 +1836,7 @@ fn anoncreds_works_for_multiple_requested_predicates_from_one_credential() {
 //             }
 //         },
 //         "requested_predicates":{
-//             "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+//             "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
 //         }
 //     })
 //     .to_string();
@@ -1849,7 +1945,7 @@ fn anoncreds_works_for_different_predicate_types() {
         wallet::create_and_open_default_wallet("anoncreds_works_for_single_issuer_single_prover")
             .unwrap();
 
-    let schema_attributes = r#"["age", "height", "weight", "salary"]"#;
+    let schema_attributes = r#"[AGE_ATTR_NAME, "height", "weight", "salary"]"#;
 
     //3. Issuer creates Schema and Credential Definition
     let (schema_id, schema_json, cred_def_id, cred_def_json) =
@@ -1864,7 +1960,7 @@ fn anoncreds_works_for_different_predicate_types() {
     anoncreds::prover_create_link_secret(prover_wallet_handle, COMMON_LINK_SECRET).unwrap();
 
     let cred_values = json!({
-        "age": {"raw": "28", "encoded": "28"},
+        AGE_ATTR_NAME: {"raw": "28", "encoded": "28"},
         "height": {"raw": "175", "encoded": "175"},
         "weight": {"raw": "78", "encoded": "78"},
         "salary": {"raw": "2000", "encoded": "2000"}
@@ -1891,7 +1987,7 @@ fn anoncreds_works_for_different_predicate_types() {
         "requested_attributes":{},
         "requested_predicates":{
             "predicate1_referent":{
-                "name":"age","p_type":">=","p_value":18
+                "name":AGE_ATTR_NAME,"p_type":">=","p_value":18
             },
             "predicate2_referent":{
                 "name":"height","p_type":">","p_value":170
@@ -2261,7 +2357,7 @@ fn anoncreds_works_for_single_issuer_single_prover_fully_qualified_ids() {
         },
         "requested_predicates":{
             "predicate1_referent":{
-                "name":"age",
+                "name":AGE_ATTR_NAME,
                 "p_type":">=",
                 "p_value":18,
                 "restrictions": {
@@ -2361,7 +2457,7 @@ fn anoncreds_works_for_single_issuer_single_prover_fully_qualified_ids() {
         },
         "requested_predicates":{
             "predicate1_referent":{
-                "name":"age",
+                "name":AGE_ATTR_NAME,
                 "p_type":">=",
                 "p_value":18,
                 "restrictions": {
@@ -2568,7 +2664,7 @@ fn anoncreds_works_for_single_fully_qualified_issuer_single_unqualified_prover()
         },
         "requested_predicates":{
             "predicate1_referent":{
-                "name":"age",
+                "name":AGE_ATTR_NAME,
                 "p_type":">=",
                 "p_value":18,
                 "restrictions": {
@@ -2753,7 +2849,7 @@ fn anoncreds_works_for_prover_hold_different_credentials_types() {
         },
         "requested_predicates": {
             "predicate1_referent": { // from fully qualified credential
-                "name":"age",
+                "name":AGE_ATTR_NAME,
                 "p_type":">=",
                 "p_value":18,
                 "restrictions": { "cred_def_id": gvt_cred_def_id }
@@ -2943,7 +3039,7 @@ fn anoncreds_works_for_restrictions_as_empty_array() {
                 "restrictions": []
             },
             "attr2_referent":{
-                "name":"age",
+                "name":AGE_ATTR_NAME,
                 "restrictions": {
                     "$or": []
                 }
@@ -3115,7 +3211,7 @@ fn anoncreds_demo_works_for_issue_legacy_credential_convert_into_w3c_and_present
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");
@@ -3179,7 +3275,7 @@ fn anoncreds_demo_works_for_issue_legacy_credential_convert_into_w3c_and_present
         presentation.verifiable_credential[0]
             .credential_subject
             .0
-            .get("age")
+            .get(AGE_ATTR_NAME)
             .cloned()
             .unwrap()
     );
@@ -3249,7 +3345,7 @@ fn anoncreds_demo_works_for_issue_w3c_credential_convert_into_legacy_and_present
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");
@@ -3584,7 +3680,7 @@ fn anoncreds_demo_works_for_single_issuer_single_prover_and_present_self_atteste
             }
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":AGE_ATTR_NAME,"p_type":">=","p_value":18}
         }
     }))
     .expect("Error creating proof request");

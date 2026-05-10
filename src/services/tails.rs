@@ -1,25 +1,34 @@
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use rand::random;
 use sha2::{Digest, Sha256};
 
-use crate::ErrorKind;
-use crate::cl::{
-    Error as ClError, ErrorKind as ClErrorKind, RevocationTailsAccessor, RevocationTailsGenerator,
-    Tail,
-};
+#[cfg(not(feature = "vca"))]
+pub use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub use std::io::{Read, SeekFrom};
+    pub use crate::ErrorKind;
+    pub use crate::cl::{Error as ClError, ErrorKind as ClErrorKind, RevocationTailsAccessor, Tail};
+}
+
+use crate::cl::RevocationTailsGenerator;
 use crate::error::Error;
 use crate::utils::base58;
 
+#[cfg(not(feature="vca"))]
 const TAILS_BLOB_TAG_SZ: u8 = 2;
+#[cfg(not(feature="vca"))]
 const TAIL_SIZE: usize = Tail::BYTES_REPR_SIZE;
 
 #[derive(Debug)]
 pub struct TailsFileReader {
+    #[cfg_attr(feature = "vca", allow(dead_code))]
     file: RefCell<BufReader<File>>,
 }
 
@@ -33,6 +42,7 @@ impl TailsFileReader {
         Ok(reader)
     }
 
+    #[cfg(not(feature="vca"))]
     fn read(&self, size: usize, offset: usize) -> Result<Vec<u8>, Error> {
         let mut buf = vec![0u8; size];
 
@@ -48,6 +58,7 @@ impl TailsFileReader {
     }
 }
 
+#[cfg(not(feature="vca"))]
 impl RevocationTailsAccessor for TailsFileReader {
     fn access_tail(
         &self,
@@ -99,6 +110,7 @@ impl TailsFileWriter {
 impl TailsWriter for TailsFileWriter {
     fn write(
         &mut self,
+        #[cfg_attr(feature = "vca", allow(unused_variables))]
         generator: &mut RevocationTailsGenerator,
     ) -> Result<(String, String), Error> {
         struct TempFile<'a>(&'a Path);
@@ -131,11 +143,20 @@ impl TailsWriter for TailsFileWriter {
         let version = &[0u8, 2u8];
         buf.write_all(version)?;
         hasher.update(version);
+        #[cfg(not(feature="vca"))]
         while let Some(tail) = generator.try_next()? {
             let tail_bytes = tail.to_bytes()?;
             buf.write_all(&tail_bytes)?;
             hasher.update(&tail_bytes);
         }
+        #[cfg(feature="vca")]
+        {
+            let bytes = "VCA does not use a Tails file because it uses cryptographic accumulators. \
+                         We create a file anyway in case tests or uses cases expect it to exist.".as_bytes();
+            buf.write_all(bytes)?;
+            hasher.update(bytes);
+        }
+
         let mut file = buf
             .into_inner()
             .map_err(|e| err_msg!("Error flushing output file: {e}"))?;

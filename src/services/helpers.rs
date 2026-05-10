@@ -1,7 +1,24 @@
+pub use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub use crate::cl::{SubProofRequest, Verifier};
+}
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub use crate::cl::{accumulator_member_from_rev_reg_index, LINK_SECRET_INDEX, LINK_SECRET_OFFSET};
+    pub use crate::data_types::cred_def::CredentialDefinition;
+    pub use crate::error::{Error, ErrorKind};
+    pub use crate::types::AttributeValues;
+    pub use credx::vca::api::{ClaimType, ClaimType::*, CredAttrIndexAndDataValue, DataValue, DataValue::*};
+}
+
 use crate::cl::{
     CredentialSchema, CredentialValues as CLCredentialValues, Issuer, NonCredentialSchema,
-    SubProofRequest, Verifier, bn::BigNumber,
+    bn::BigNumber,
 };
+
 use crate::data_types::presentation::RequestedProof;
 use crate::data_types::rev_reg_def::RevocationRegistryDefinitionId;
 use crate::data_types::schema::Schema;
@@ -15,6 +32,9 @@ use crate::error::Result;
 use anoncreds_clsignatures::Predicate;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+
+#[cfg(feature = "vca")]
+use crate::VCA_API;
 
 pub fn attr_common_view(attr: &str) -> String {
     attr.replace(' ', "").to_lowercase()
@@ -47,6 +67,7 @@ pub fn build_non_credential_schema() -> Result<NonCredentialSchema> {
     Ok(res)
 }
 
+#[cfg(not(feature = "vca"))]
 pub fn build_credential_values(
     credential_values: &CredentialValues,
     link_secret: Option<&LinkSecret>,
@@ -72,6 +93,155 @@ pub fn build_credential_values(
     Ok(res)
 }
 
+#[cfg(feature = "vca")]
+pub fn build_credential_values(
+    cred_def: &CredentialDefinition,
+    revocation_index: Option<&u32>,
+    vals: &CredentialValues,
+    link_secret: Option<&LinkSecret>,
+) -> Result<CLCredentialValues> {
+    trace!("build_credential_values >>>>>>\n{cred_def:?}\n\n{vals:?}");
+    let vca_schema = &cred_def.value.primary.signer_public_data.signer_public_schema;
+
+    // Determine indices for each value provided, matching attribute names to cred_def attribute names
+    let mut pairs: Vec<(usize, AttributeValues)> = vals
+        .0
+        .clone()
+        .into_iter()
+        .map(|(name, value)| {
+            let idx = cred_def.get_attr_index(&name)
+                .ok_or_else(|| {
+                    err_msg!(
+                        Unexpected,
+                        "Attribute with name \"{}\" not found in CredentialDefinition",
+                        name)
+                })?;
+            Ok((idx, value))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    if let Some(ls) = link_secret {
+        let v = AttributeValues {raw: ls.0.clone(), encoded: ls.0.clone()};
+        // value is master_secret as that's what's historically been used in published credential definitions
+        pairs.push((LINK_SECRET_INDEX, v));
+    }
+
+    if let Some(registry_idx) = revocation_index {
+        let vca_schema = &cred_def.value.primary.signer_public_data.signer_public_schema;
+        // NOTE: assumes CTAccumulatorMember is last in schema
+        if Some(&CTAccumulatorMember) != vca_schema.last() {
+                return Err(err_msg!(Input,
+                                    "Revocation config provided, but schema does not contain CTAccumulatorMember"))
+        }
+        let am = accumulator_member_from_rev_reg_index(*registry_idx);
+        let v = AttributeValues {raw: am.clone(), encoded: am.clone()};
+        pairs.push((vca_schema.len() - 1, v))
+    }
+
+    // If link secret is not included (called by Issuer), one fewer pair is expected
+    let account_for_link_secret = link_secret.is_none() as usize;
+    // Make sure we found exactly one value for each expected attribute (minus one for link secret)
+    if pairs.len() + account_for_link_secret != vca_schema.len() {
+        return Err(Error::from_msg(ErrorKind::Input,
+        format!("Mismatched lengths for provided values and VCA schema ({} vs {}): {pairs:?} {vca_schema:?}",
+                pairs.len(), vca_schema.len())));
+    }
+
+    pairs.sort_unstable_by_key(|&(index, _)| index);
+    // Redundant because attribute names in vals are distinct (keys of a HashMap) and attribute
+    // names in cred_def attribute names should be distinct.  Check just in case.
+    assert!(
+        pairs
+            .iter()
+            .enumerate()
+            .all(|(i, &(index, _))| i + LINK_SECRET_OFFSET == index),
+        "Provided attribute names do not match expected ones"
+    );
+
+    let attrs_values: Vec<CredAttrIndexAndDataValue> = pairs
+        .iter()
+        .map(|(i, val)| {
+            // Look up ClaimType
+            let ct = vca_schema.get(*i).ok_or_else(|| {
+                Error::from_msg(
+                    ErrorKind::Input,
+                    format!("Index {i} out of range for VCA schema {vca_schema:?}"),
+                )
+            })?;
+            // Produce DataValue from ClaimType and provided value
+            Ok(CredAttrIndexAndDataValue {
+                index: *i as u64,
+                value: data_val_from_claim_type_and_val(ct, val)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CLCredentialValues {attrs_values})
+}
+
+#[cfg(feature = "vca")]
+fn data_val_from_claim_type_and_val(
+    ct: &ClaimType,
+    val: &AttributeValues,
+) -> Result<DataValue> {
+    match ct {
+        CTInt => {
+            let parsed = val.encoded.parse::<i32>().map_err(|e| {
+                Error::from_msg(
+                    ErrorKind::Input,
+                    format!("Failed to parse i32: {e}, {val:?}"),
+                )
+            })?;
+            // Values to be signed are offset (biased) to be non-negative because VCA backend range
+            // checks are on non-negative values.  Range check bounds are similarly biased before
+            // being provided to the backend; see validate_predicate_info.
+            let biased = bias_ctint(parsed)?;
+            Ok(DVInt(biased))
+        }
+        _ => Ok(DVText(val.encoded.clone())),
+    }
+}
+
+#[cfg(feature = "vca")]
+pub(crate) fn bias_ctint(value: i32) -> Result<u64> {
+    // Shift i32 domain to start at 0.
+    let bias = -(i32::MIN as i128);
+    let required_max = i32::MAX as i128 + bias;
+    let max_value = (VCA_API.get_range_proof_max_value)() as i128;
+    if max_value < required_max {
+        return Err(Error::from_msg(
+            ErrorKind::VcaError,
+            format!(
+                "bias_ctint: Backend max ({max_value}) too small to support full i32 range (needs {required_max})"
+            ),
+        ));
+    }
+    let biased = bias + value as i128;
+    if biased < 0 || biased > max_value {
+        return Err(Error::from_msg(
+            ErrorKind::VcaError,
+            format!(
+                "bias_ctint: CTInt value {} is out of supported range for this backend (bias {}, max {})",
+                value, bias, max_value
+            ),
+        ));
+    }
+    Ok(biased as u64)
+}
+
+/// Returns the index of the accumulator member attribute in a VCA schema.
+/// Convention: link secret is at index 0, normal attributes follow, and the accumulator
+/// member (if present) is appended last. Errors if the schema does not end with CTAccumulatorMember.
+#[cfg(feature = "vca")]
+pub(crate) fn accumulator_member_index(vca_schema: &[ClaimType]) -> Result<u64> {
+    if vca_schema.last() != Some(CTAccumulatorMember).as_ref() {
+        return Err(Error::from_msg(
+            ErrorKind::VcaError,
+            format!("Expected CTAccumulatorMember as last entry in schema, got {:?}", vca_schema),
+        ));
+    }
+    Ok(vca_schema.len() as u64 - 1)
+}
+
 pub fn encode_credential_attribute(raw_value: &str) -> Result<String> {
     if let Ok(val) = raw_value.parse::<i32>() {
         Ok(val.to_string())
@@ -87,6 +257,7 @@ pub fn encode_credential_attribute(raw_value: &str) -> Result<String> {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 pub fn build_sub_proof_request(
     attrs_for_credential: &Vec<String>,
     predicates_for_credential: &Vec<Predicate>,
@@ -123,6 +294,7 @@ pub fn new_nonce() -> Result<Nonce> {
     Nonce::new().map_err(err_map!(Unexpected))
 }
 
+#[cfg(not(feature = "vca"))]
 pub fn get_non_revoked_interval(
     attrs_nonrevoked_interval: Option<NonRevokedInterval>,
     pred_nonrevoked_interval: Option<NonRevokedInterval>,
@@ -298,5 +470,29 @@ impl RequestedProof {
             }
         }
         referents
+    }
+}
+
+#[cfg(all(test, feature = "vca"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accumulator_member_index_finds_last() {
+        let schema = vec![ClaimType::CTInt, ClaimType::CTText, ClaimType::CTAccumulatorMember];
+        assert_eq!(accumulator_member_index(&schema).unwrap(), 2);
+    }
+
+    #[test]
+    fn accumulator_member_index_errors_if_missing() {
+        let schema = vec![ClaimType::CTInt, ClaimType::CTText];
+        assert!(accumulator_member_index(&schema).is_err());
+    }
+
+    #[test]
+    fn link_secret_index_constant_matches_convention() {
+        // Link secret is fixed at position 0, so the first normal attribute follows immediately.
+        assert_eq!(LINK_SECRET_INDEX, 0);
+        assert_eq!(LINK_SECRET_OFFSET, LINK_SECRET_INDEX + 1);
     }
 }

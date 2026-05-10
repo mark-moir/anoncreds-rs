@@ -12,3 +12,6 @@ pub mod msg_pack;
 
 #[macro_use]
 pub mod macros;
+
+#[cfg(feature = "vca")]
+pub mod vca;

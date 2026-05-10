@@ -27,6 +27,12 @@ pub enum ProofPurpose {
     Authentication,
 }
 
+impl CredentialSignatureProofValue {
+    fn extract_proof_index(&self) -> Option<u32>  {
+        self.signature.extract_index()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DataIntegrityProofValue {
     CredentialSignature(CredentialSignatureProofValue),
@@ -172,6 +178,7 @@ impl DataIntegrityProof {
         )
     }
 
+    #[cfg(not(feature = "vca"))]
     pub(crate) fn new_presentation_proof(
         value: &PresentationProofValue,
         challenge: String,
@@ -243,7 +250,7 @@ impl DataIntegrityProof {
                 schema_id: proof.schema_id.clone(),
                 cred_def_id: proof.cred_def_id.clone(),
                 rev_reg_id: proof.rev_reg_id.clone(),
-                rev_reg_index: proof.signature.extract_index(),
+                rev_reg_index: proof.extract_proof_index(),
                 timestamp: None,
             }),
             DataIntegrityProofValue::CredentialPresentation(proof) => Ok(CredentialProofDetails {
@@ -301,6 +308,7 @@ pub struct CredentialProofDetails {
     pub timestamp: Option<u64>,
 }
 
+#[cfg(not(feature = "vca"))]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

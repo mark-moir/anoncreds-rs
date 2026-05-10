@@ -38,7 +38,10 @@ const TS_WITHIN_LOCAL_OVERRIDE: u64 = 9;
 
 const SCHEMA_ID_1: &str = "mock:uri:schema1";
 const SCHEMA_ID_2: &str = "mock:uri:schema2";
-const SCHEMA_1: &str = r#"{"name":"gvt","version":"1.0","attrNames":["name","sex","age","height"],"issuerId":"mock:issuer_id/path&q=bar"}"#;
+// VCA requires attributes for which predicates will be requested to be identified as such, for
+// example using _ctint as a suffix.  For uniformity of the tests, we append _ctint to the age
+// attribute, regardless of whether VCA is enabled.
+const SCHEMA_1: &str = r#"{"name":"gvt","version":"1.0","attrNames":["name","sex","age_ctint","height"],"issuerId":"mock:issuer_id/path&q=bar"}"#;
 const SCHEMA_2: &str = r#"{"name":"hogwarts","version":"1.0","attrNames":["wand","house","year"],"issuerId":"mock:issuer_id/path&q=hogwarts"}"#;
 static CRED_DEF_ID_1: &str = "mock:uri:1";
 static CRED_DEF_ID_2: &str = "mock:uri:2";
@@ -63,7 +66,7 @@ fn create_request(input: &ReqInput, include_self_attested: bool) -> Presentation
         "requested_attributes":{
             "attr1_referent":{
                 "name":"name",
-                "issuer_id": input.issuer,
+                "restrictions": { "issuer_id": input.issuer },
             },
             "attr2_referent":{
                 "name":"sex"
@@ -75,7 +78,7 @@ fn create_request(input: &ReqInput, include_self_attested: bool) -> Presentation
 
         },
         "requested_predicates":{
-            "predicate1_referent":{"name":"age","p_type":">=","p_value":18}
+            "predicate1_referent":{"name":"age_ctint","p_type":">=","p_value":18}
         },
     });
     if include_self_attested {
@@ -114,7 +117,7 @@ fn create_issuer_data<'a>() -> utils::IssuerValues<'a> {
                     ("sex", "male"),
                     ("name", "Alex"),
                     ("height", "175"),
-                    ("age", "28"),
+                    ("age_ctint", "28"),
                 ]),
                 true,
                 REV_REG_ID_1,

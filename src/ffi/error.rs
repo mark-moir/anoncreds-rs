@@ -22,6 +22,8 @@ pub enum ErrorCode {
     InvalidUserRevocId = 6,
     ProofRejected = 7,
     RevocationRegistryFull = 8,
+    #[cfg(feature = "vca")]
+    VcaError = 9,
 }
 
 impl From<ErrorKind> for ErrorCode {
@@ -35,6 +37,8 @@ impl From<ErrorKind> for ErrorCode {
             ErrorKind::InvalidUserRevocId => Self::InvalidUserRevocId,
             ErrorKind::ProofRejected => Self::ProofRejected,
             ErrorKind::RevocationRegistryFull => Self::RevocationRegistryFull,
+            #[cfg(feature = "vca")]
+            ErrorKind::VcaError => Self::VcaError,
         }
     }
 }
@@ -87,7 +91,7 @@ pub fn get_current_error_json() -> String {
 }
 
 pub fn set_last_error(error: Option<Error>) -> ErrorCode {
-    trace!("anoncreds_set_last_error");
+    trace!("anoncreds_set_last_error {error:?}");
     let code = error
         .as_ref()
         .map_or(ErrorCode::Success, |err| err.kind().into());
