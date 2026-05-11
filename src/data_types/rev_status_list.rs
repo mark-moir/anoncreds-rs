@@ -1,3 +1,12 @@
+#[cfg(feature = "vca")]
+pub use version_specific_imports::*;
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub use credx::vca::types::AccumulatorWitnessUpdateInfo;
+    pub use crate::cl::RevocationRegistryDelta;
+}
+
 use super::issuer_id::IssuerId;
 use super::rev_reg::RevocationRegistry;
 use super::rev_reg_def::RevocationRegistryDefinitionId;
@@ -22,20 +31,20 @@ pub struct RevocationStatusList {
         alias = "accum",
         skip_serializing_if = "Option::is_none"
     )]
-    accum: Option<Accumulator>,
+    pub accum: Option<Accumulator>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    timestamp: Option<u64>,
+    pub timestamp: Option<u64>,
 }
 
 impl From<&RevocationStatusList> for Option<CryptoRevocationRegistry> {
     fn from(value: &RevocationStatusList) -> Self {
-        value.accum.map(From::from)
+        value.clone().accum.map(From::from)
     }
 }
 
 impl From<&RevocationStatusList> for Option<RevocationRegistry> {
     fn from(value: &RevocationStatusList) -> Self {
-        value.accum.map(|registry| RevocationRegistry {
+        value.clone().accum.map(|registry| RevocationRegistry {
             value: registry.into(),
         })
     }
@@ -50,14 +59,17 @@ impl RevocationStatusList {
         self.timestamp
     }
 
+    #[cfg(any(not(feature = "vca"), test))]
     pub(crate) const fn state(&self) -> &bitvec::vec::BitVec {
         &self.revocation_list
     }
 
+    #[cfg(not(feature = "vca"))]
     pub(crate) fn state_owned(&self) -> bitvec::vec::BitVec {
         self.revocation_list.clone()
     }
 
+    #[cfg(not(feature="vca"))]
     pub fn set_registry(&mut self, registry: CryptoRevocationRegistry) -> Result<()> {
         self.accum = Some(registry.accum);
         Ok(())
@@ -133,6 +145,7 @@ impl RevocationStatusList {
             timestamp,
         })
     }
+
 }
 
 pub mod serde_revocation_list {
@@ -197,12 +210,27 @@ mod rev_reg_tests {
     use super::*;
     use bitvec::prelude::*;
 
+    #[cfg(not(feature="vca"))]
     const REVOCATION_LIST: &str = r#"
         {
             "revRegDefId": "reg",
             "revocationList": [1, 1, 1, 1],
             "issuerId": "mock:uri",
             "currentAccumulator":  "1 1379509F4D411630D308A5ABB4F422FCE6737B330B1C5FD286AA5C26F2061E60 1 235535CC45D4816C7686C5A402A230B35A62DDE82B4A652E384FD31912C4E4BB 1 0C94B61595FCAEFC892BB98A27D524C97ED0B7ED1CC49AD6F178A59D4199C9A4 1 172482285606DEE8500FC8A13E6A35EC071F8B84F0EB4CD3DD091C0B4CD30E5E 2 095E45DDF417D05FB10933FFC63D474548B7FFFF7888802F07FFFFFF7D07A8A8 1 0000000000000000000000000000000000000000000000000000000000000000",
+			 "timestamp": 1234
+        }"#;
+
+    #[cfg(feature="vca")]
+    const REVOCATION_LIST: &str = r#"
+        {
+            "revRegDefId": "reg",
+            "revocationList": [1, 1, 1, 1],
+            "issuerId": "mock:uri",
+            "currentAccumulator":  {
+                 "accumulator": "opaque data does not affect serialisation",
+                 "accum_witness_update_info": "opaque data does not affect serialisation",
+                 "sequence_number": 0
+            },
 			 "timestamp": 1234
         }"#;
 
@@ -237,6 +265,7 @@ mod rev_reg_tests {
     }
 
     #[test]
+    #[cfg(not(feature="vca"))]
     fn update_rev_status_list_works() {
         let mut list = serde_json::from_str::<RevocationStatusList>(REVOCATION_LIST).unwrap();
         let list_status = list.state_owned();

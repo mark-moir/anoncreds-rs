@@ -1,10 +1,15 @@
+#[cfg(not(feature = "vca"))]
 use std::fmt;
 
-use crate::cl::{Prover as CryptoProver, bn::BigNumber};
+#[cfg(not(feature = "vca"))]
+use crate::cl::{bn::BigNumber, Prover as CryptoProver};
+#[cfg(not(feature = "vca"))]
 use crate::error::ConversionError;
 
+#[cfg(not(feature = "vca"))]
 pub struct LinkSecret(pub(crate) BigNumber);
 
+#[cfg(not(feature = "vca"))]
 impl LinkSecret {
     pub fn new() -> Result<Self, ConversionError> {
         let value = CryptoProver::new_link_secret()
@@ -23,6 +28,7 @@ impl LinkSecret {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl fmt::Debug for LinkSecret {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_tuple("LinkSecret")
@@ -31,6 +37,7 @@ impl fmt::Debug for LinkSecret {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl TryInto<String> for LinkSecret {
     type Error = ConversionError;
 
@@ -41,6 +48,7 @@ impl TryInto<String> for LinkSecret {
     }
 }
 
+#[cfg(not(feature = "vca"))]
 impl TryFrom<&str> for LinkSecret {
     type Error = ConversionError;
 
@@ -48,6 +56,51 @@ impl TryFrom<&str> for LinkSecret {
         Ok(Self(BigNumber::from_dec(value).map_err(|err| {
             ConversionError::from_msg(format!("Error converting link secret: {err}"))
         })?))
+    }
+}
+
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    use std::fmt;
+
+    use crate::error::ConversionError;
+
+    pub struct LinkSecret(pub(crate) String);
+
+    impl LinkSecret {
+        pub fn new() -> Result<Self, ConversionError> {
+            let x: u64 = rand::random();
+            Ok(LinkSecret(format!("LINKSECRET-{x}")))
+        }
+
+        pub fn try_clone(&self) -> Result<Self, ConversionError> {
+            Ok(Self(self.0.clone()))
+        }
+    }
+
+    impl fmt::Debug for LinkSecret {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.debug_tuple("LinkSecret")
+                .field(if cfg!(test) { &self.0 } else { &"<hidden>" })
+                .finish()
+        }
+    }
+
+    #[allow(clippy::from_over_into)]
+    impl Into<String> for LinkSecret {
+        fn into(self) -> String {
+            self.0
+        }
+    }
+
+    impl TryFrom<&str> for LinkSecret {
+        type Error = ConversionError;
+
+        fn try_from(value: &str) -> Result<Self, Self::Error> {
+            Ok(Self(value.to_owned()))
+        }
     }
 }
 

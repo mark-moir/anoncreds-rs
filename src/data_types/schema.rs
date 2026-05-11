@@ -78,6 +78,32 @@ impl Validatable for AttributeNames {
     }
 }
 
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    use credx::vca::api::ClaimType::{self, *};
+    // Used both to create VCA schema from attribute names, and to determine
+    // whether to make DVText or DVInt
+    pub fn claim_type_from_suffix(s: &str) -> ClaimType {
+        let suffixes = [
+            ("_cttext", CTText),
+            ("_ctencryptabletext", CTEncryptableText),
+            ("_ctint", CTInt),
+            ("_dateint", CTInt),
+            ("_accumulator_member", CTAccumulatorMember),
+        ];
+
+        for (suffix, claim_type) in suffixes {
+            if s.to_lowercase().ends_with(suffix) {
+                return claim_type;
+            }
+        }
+
+        ClaimType::CTText
+    }
+}
+
 #[cfg(test)]
 mod test_schema_validation {
     use super::*;

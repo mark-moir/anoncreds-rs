@@ -1,8 +1,25 @@
 use std::collections::HashMap;
 
-use crate::cl::Proof;
-use crate::error::ValidationError;
-use crate::utils::validation::Validatable;
+use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub(crate) use crate::cl::Proof;
+    pub(crate) use crate::error::ValidationError;
+    pub(crate) use crate::utils::validation::Validatable;
+}
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    // V1's Proof, defined in anoncreds-clsignatures-rs, comprises multiple
+    // subproofs.  For VCA, we use DataForVerifier, which contains a single
+    // proof for all requirements.  Nonetheless, the RequestedProof structure
+    // used to relate requirements to presented credentials has a notion of
+    // "SubProof indexes" (in SubProofReferent, RevealedAttributeInfo, and
+    // RevealedAttributeGroupInfo); these are simply indexes in to the list of
+    // presented credentials, and do not refer to actual SubProofs for VCA.
+    pub type Proof = credx::vca::types::DataForVerifier;
+}
 
 use super::{
     cred_def::CredentialDefinitionId, rev_reg_def::RevocationRegistryDefinitionId, schema::SchemaId,
@@ -29,7 +46,30 @@ pub struct RequestedProof {
     pub predicates: HashMap<String, SubProofReferent>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+// VCA does not have SubProofs as such, but still needs to identify the
+// presented credential associated with various requirements.  This is the "sub
+// proof index" stored in various parts of RequestedProof, and this function
+// searches those parts to find the "sub proof index" associated with a given
+// referent.  See also comment in VCA's version_specific_imports in
+// src/data_types/presentation.rs.
+#[cfg(feature = "vca")]
+pub fn get_sub_proof_referent_for_referent(
+    req_prf: &RequestedProof,
+    referent: &String
+) -> Option<SubProofReferent> {
+    if let Some(spi) = req_prf.revealed_attrs.get(referent).map(|x| x.sub_proof_index) {
+        return Some(SubProofReferent{sub_proof_index:spi})
+    };
+    if let Some(spi) = req_prf.revealed_attr_groups.get(referent).map(|x| x.sub_proof_index) {
+        return Some(SubProofReferent{sub_proof_index:spi})
+    };
+    if let Some(spi) = req_prf.predicates.get(referent).map(|x| x.sub_proof_index) {
+        return Some(SubProofReferent{sub_proof_index:spi})
+    };
+    None
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct SubProofReferent {
     pub sub_proof_index: u32,
 }
@@ -61,6 +101,7 @@ pub struct Identifier {
     pub timestamp: Option<u64>,
 }
 
+#[cfg(not(feature = "vca"))]
 impl Validatable for Presentation {
     fn validate(&self) -> Result<(), ValidationError> {
         for identifier in &self.identifiers {
@@ -74,6 +115,15 @@ impl Validatable for Presentation {
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    /// Referent ID provided by verifier.
+    #[derive(Debug, Deserialize, Serialize, Clone, Hash, PartialEq, Eq)]
+    pub struct V1AttrReferent(pub String);
 }
 
 #[cfg(test)]

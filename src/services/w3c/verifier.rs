@@ -1,22 +1,37 @@
+use version_specific_imports::*;
+
+#[cfg(not(feature = "vca"))]
+mod version_specific_imports {
+    pub(crate) use crate::verifier::CLProofVerifier;
+    pub use crate::verifier::verify_revealed_attribute_value;
+    pub use anoncreds_clsignatures::{Proof, SubProof};
+}
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub use crate::cl::AggregatedProof;
+    pub use crate::data_types::presentation::SubProofReferent;
+    pub use crate::data_types::w3c::proof::DataIntegrityProofValue;
+    pub use crate::utils::vca::make_credential_label;
+    pub use credx::vca::api::{DataValue::*, WarningsAndDataForVerifier};
+}
+
+use crate::data_types::presentation::Identifier;
+use crate::data_types::w3c::credential_attributes::CredentialAttributeValue;
 use crate::data_types::cred_def::CredentialDefinition;
 use crate::data_types::cred_def::CredentialDefinitionId;
-use crate::data_types::pres_request::PresentationRequestPayload;
-use crate::data_types::pres_request::{NonRevokedInterval, PredicateInfo};
-use crate::data_types::presentation::Identifier;
+use crate::data_types::pres_request::{NonRevokedInterval, PredicateInfo, PresentationRequestPayload};
 use crate::data_types::rev_reg_def::RevocationRegistryDefinitionId;
 use crate::data_types::schema::Schema;
 use crate::data_types::schema::SchemaId;
 use crate::data_types::w3c::credential::W3CCredential;
-use crate::data_types::w3c::credential_attributes::CredentialAttributeValue;
 use crate::data_types::w3c::presentation::W3CPresentation;
-use crate::data_types::w3c::proof::CredentialPresentationProofValue;
+use crate::data_types::w3c::proof::{CredentialPresentationProofValue, PresentationProofValue};
 use crate::error::Result;
 use crate::services::helpers::{encode_credential_attribute, get_requested_non_revoked_interval};
 use crate::types::{PresentationRequest, RevocationRegistryDefinition, RevocationStatusList};
-use crate::utils::query::Query;
-use crate::verifier::{CLProofVerifier, verify_revealed_attribute_value};
 use crate::verifier::{gather_filter_info, process_operator};
-use anoncreds_clsignatures::{Proof, SubProof};
+use crate::utils::query::Query;
 use std::collections::HashMap;
 
 /// Verify an incoming presentation in W3C form
@@ -62,6 +77,34 @@ pub fn verify_presentation(
 
     let presentation_proof = presentation.get_presentation_proof()?;
 
+    let valid = verify_vca_specific_proof(
+        presentation_request,
+        schemas,
+        cred_defs,
+        rev_reg_defs,
+        rev_status_lists,
+        presentation,
+        presentation_proof,
+        credential_proofs
+    )?;
+
+    trace!("verify_w3c_presentation <<< valid: {:?}", valid);
+
+    Ok(valid)
+}
+
+#[cfg(not(feature="vca"))]
+pub fn verify_vca_specific_proof(
+    presentation_request: &PresentationRequestPayload,
+    schemas: &HashMap<SchemaId, Schema>,
+    cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+    rev_reg_defs: Option<&HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>>,
+    rev_status_lists: Option<Vec<RevocationStatusList>>,
+    _presentation: &W3CPresentation,
+    presentation_proof: &PresentationProofValue,
+    credential_proofs: Vec<CredentialPresentationProofValue>
+) -> Result<bool> {
+
     let mut proof_verifier = CLProofVerifier::new(
         presentation_request,
         schemas,
@@ -88,11 +131,7 @@ pub fn verify_presentation(
         proofs: sub_proofs,
         aggregated_proof: presentation_proof.aggregated.clone(),
     };
-    let valid = proof_verifier.verify(&cl_proof)?;
-
-    trace!("verify_w3c_presentation <<< valid: {:?}", valid);
-
-    Ok(valid)
+    proof_verifier.verify(&cl_proof)
 }
 
 fn check_credential_restrictions(
@@ -200,8 +239,15 @@ fn check_requested_attribute<'a>(
                 .ok_or_else(|| err_msg!("Unable to get credential proof for index {}", index))?;
 
             let encoded = encode_credential_attribute(&value.to_string())?;
+
+            #[cfg(not(feature="vca"))]
             if verify_revealed_attribute_value(&attribute, &proof.sub_proof, &encoded).is_err() {
                 continue;
+            }
+
+            #[cfg(feature="vca")]
+            if verify_revealed_attribute_value_w3c_vca(attribute, presentation, encoded, cred_defs, index).is_err() {
+                 continue;
             }
 
             // check credential restrictions
@@ -263,6 +309,48 @@ fn check_requested_attribute<'a>(
     ))
 }
 
+/// Verify that the cryptographically verified encoded value is the same as the
+/// specified encoded value
+#[cfg(feature="vca")]
+fn verify_revealed_attribute_value_w3c_vca(
+    attribute: String,
+    presentation: &W3CPresentation,
+    encoded: String,
+    cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+    index: usize,  // Index for credential in provided credentials
+) -> Result<()> {
+    let identifier = presentation.identifiers.get(index)
+        .ok_or(err_msg!("verify_revealed_attribute_value_w3c: no Identifier for index {}",
+                        index))?;
+    let cred_def = cred_defs.get(&identifier.cred_def_id)
+        .ok_or(err_msg!("verify_revealed_attribute_value_w3c: no CredentialDefinition for {}",
+                        identifier.cred_def_id))?;
+    let attr_index = cred_def.get_attr_index(&attribute)
+        .ok_or(err_msg!("verify_revealed_attribute_value_w3c: no attribute {} for CredentialDefinition {:?}",
+                        attribute, cred_def))?;
+    let revealed_idxs_and_values = match &presentation.proof.proof_value {
+        DataIntegrityProofValue::Presentation(PresentationProofValue{
+            aggregated: AggregatedProof{
+                proof:  WarningsAndDataForVerifier{
+                    data_for_verifier, ..}}}) => &data_for_verifier.revealed_idxs_and_vals,
+        x => return Err(err_msg!(
+            "verify_revealed_attribute_value_w3c: W3C/VCA - unexpected proof_value type {:?}", x))
+    };
+    let cred_label = make_credential_label(index as u32);
+    let proved_encoded =
+        revealed_idxs_and_values
+        .get(&cred_label)
+        .ok_or(err_msg!("verify_revealed_attribute_value_w3c: no values revealed for {cred_label}"))?
+        .get(&(attr_index as u64))
+        .ok_or(err_msg!("verify_revealed_attribute_value_w3c: no value revealed for {cred_label}, \
+                         index {attr_index}"))?;
+    if *proved_encoded != DVText(encoded.clone()) {
+        return Err(err_msg!("verify_revealed_attribute_value_w3c: claimed value for attribute \
+                             {attribute} ({encoded}) does not match proved value ({proved_encoded})"))
+    };
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_requested_predicate<'a>(
     presentation_request: &PresentationRequestPayload,
@@ -278,17 +366,37 @@ fn check_requested_predicate<'a>(
     // find a credential matching to requested predicate
     for (index, credential) in presentation.verifiable_credential.iter().enumerate() {
         // credential must contain requested predicate in subject
+        #[cfg_attr(feature = "vca", allow(unused_variables))]
         if let Ok((name, _)) = credential.get_predicate(&predicate.name) {
             // predicate value must match to predicate in cl proof
             let proof = credential_proofs
                 .get(index)
                 .ok_or_else(|| err_msg!("Unable to get credential proof for index {}", index))?;
 
+            #[cfg(not(feature="vca"))]
             let matches_cl_proof_predicate = proof.sub_proof.predicates().into_iter().find(|p| {
                 p.attr_name == name
                     && p.p_type == predicate.clone().p_type.into()
                     && p.value == predicate.p_value
             });
+
+            // VCA does not use SubProofs.  Instead we check the RequestedProof to see if Prover
+            // offers a matching predicate for this credential
+            #[cfg(feature="vca")]
+            let matches_cl_proof_predicate: Option<()> =  // Option<()> for uniformity with non-featured-gated code
+                if presentation
+                    .requested_proof
+                    .predicates
+                    .clone()
+                    .into_iter()
+                    .any(|(referent,SubProofReferent{sub_proof_index})|
+                         sub_proof_index as usize == index &&
+                         presentation_request.requested_predicates.get(&referent) == Some(predicate))
+                {
+                    Some(())
+                } else {
+                    None
+                };
 
             if matches_cl_proof_predicate.is_none() {
                 continue;
@@ -394,6 +502,7 @@ fn check_request_data(
     Ok(())
 }
 
+#[cfg(not(feature = "vca"))]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -958,5 +1067,78 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert_eq!(ErrorKind::Input, err.kind());
+    }
+}
+
+#[cfg(feature = "vca")]
+pub use vca::*;
+#[cfg(feature = "vca")]
+mod vca {
+    use super::*;
+    use credx::vca::api::ProofMode::*;
+    use crate::{
+        cl::AggregatedProof,
+        data_types::{
+            cred_def::{CredentialDefinition, CredentialDefinitionId},
+            rev_reg_def::RevocationRegistryDefinitionId,
+            schema::{Schema, SchemaId},
+        },
+        error::Result,
+        prover::create_cred_reqs_and_shared_params,
+        types::{RevocationRegistryDefinition, RevocationStatusList},
+        verifier::build_revocation_registry_map,
+        Error, ErrorKind, VCA_API
+    };
+    use std::collections::HashMap;
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_vca_specific_proof(
+        presentation_request: &PresentationRequestPayload,
+        _schemas: &HashMap<SchemaId, Schema>,
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        rev_reg_defs: Option<&HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>>,
+        rev_status_lists: Option<Vec<RevocationStatusList>>,
+        presentation: &W3CPresentation,
+        _presentation_proof: &PresentationProofValue,
+        _credential_proofs: Vec<CredentialPresentationProofValue>
+    ) -> Result<bool> {
+        // Extract Identifiers, RequestedProof and ReferentMapping from proof
+        let revocation_map = build_revocation_registry_map(rev_status_lists.as_ref(), rev_reg_defs)?;
+
+        let (cred_reqs, shared_params) =
+            create_cred_reqs_and_shared_params(
+                "w3c.verifier.verify_vca_specific_proof",
+                presentation_request,
+                cred_defs,
+                &presentation.identifiers,
+                &revocation_map.unwrap_or_default(),
+                &presentation.requested_proof
+            )?;
+        // Data for verifier
+        let data_for_verifier = match &presentation.proof.proof_value {
+            DataIntegrityProofValue::Presentation(PresentationProofValue{
+                aggregated: AggregatedProof{
+                    proof:  WarningsAndDataForVerifier{
+                        data_for_verifier, ..}}}) => data_for_verifier,
+            x => return Err(err_msg!("verify_presentation: W3C/VCA, expected AggregatedProof, got {x:?}"))
+        };
+
+        // Nonce
+        let nonce = Some(presentation_request.nonce.as_ref().to_owned());
+
+        // Verify
+        let _warning_and_decrypt_response = (VCA_API.verify_proof)(
+            &cred_reqs,
+            &shared_params,
+            data_for_verifier,
+            &HashMap::default(),  // W3C does not support decryption
+            Strict,
+            nonce,
+        )
+        .map_err(|e| Error::from_msg(ErrorKind::VcaError, format!("{e:?}")))?;
+
+        trace!("verify_w3c_presentation <<< valid");
+
+        Ok(true)
     }
 }

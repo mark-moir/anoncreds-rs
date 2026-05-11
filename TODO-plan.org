@@ -1,0 +1,256 @@
+#+STARTUP: show3levels
+
+* No TODOs in repo, but we should remember
+
+- =REVOCATION_BOOTSTRAP_INFO= is still in-memory, will not work if multiple servers used by the same Holder (unlikely)
+- There are numerous tests that are v1-specific, which we have simply feature-gated out
+- Probably some of them should have VCA versions
+- Unclear how many can be refined to work with VCA, how many would be irrelevant, and how many would require more effort to produce
+- NOTE: same comment (to a lesser degree?) for =anoncreds-clsignatures-rs=, not bothering to update the file there
+
+* TODOs
+
+** Non-unwrap crashes
+*** DONE src/services/prover.rs:2010      - check condition, throw useful error
+- State "DONE"       from "TODO"       [2026-02-18 Wed 14:46]
+- // TODO: check if present, throw useful error if not
+
+** Potential unexpected behaviour that can be caught and reported
+*** DONE src/services/prover.rs:2036      - check condition, throw useful error
+- State "DONE"       from "TODO"       [2026-02-18 Wed 14:48]
+- // TODO: if both name and names are Some, we'll currently ignore names.  That's
+- //// not allowed in the spec, but I think we should not silently ignore it;
+- // instead, throw an error
+
+*** DROP src/services/prover.rs:2450      - check spec, make conditional if revocation check optional, else require it
+- State "DROP"       from "TODO"       [2026-02-24 Tue 12:23]
+- // TODO: Also check that presentation request asks for non-revocation proof
+- Why would we call this function if it didn't?  Perhaps make call conditional?
+- Confirm that spec allows presentation request with no revocation check
+- The credo proof might not ask for
+     nonRevokedInterval: { from: nrpRequestedTime, to: nrpRequestedTime },
+  so it will not be used.
+
+** Propose to eliminate by simplifying aspirations that are more trouble than they're worth
+*** DONE src/data_types/schema.rs:104     - eliminate CTTextOrInt?
+- State "DONE"       from "TODO"       [2026-02-24 Tue 15:37]
+- // TODO: ClaimType::CTTextOrInt
+- I think we should abandon/remove CTTextOrInt
+  - It only enables weird/sloppy use cases (same credential signed with different types)
+  - It only works for DNC; AC2C (deliberately?) precludes this case
+
+*** DONE src/services/prover.rs:2190      - eliminate CTTextOrInt?
+- State "DONE"       from "TODO"       [2026-02-24 Tue 15:37]
+- if claim_type_from_suffix(predicate_info.name.as_ref()) != CTInt { // TODO: what if it's CTTextOrInt?
+
+
+*** DONE Eliminate =CTTextOrInt= from VCA as well
+- State "DONE"       from "TODO"       [2026-02-25 Wed 10:58]
+    - In anoncreds-v2-rs, server, examples (probably not?)
+
+
+** Potential incomplete functionality/compliance
+*** DONE src/services/prover.rs:1307      - VCA blinded secrets correctness proof
+CLOSED: [2026-04-21 Tue 09:45]
+  - State "DONE"       from "TODO"       [2026-04-21 Tue 09:45]
+  - Replace placeholder `BlindedCredentialSecretsCorrectnessProof` (opaque string) with real proof of knowledge from VCA backend; wire verification accordingly
+  - Commented that it's handlded by VCA backend
+
+*** DONE src/ffi/w3c/credential.rs:339    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:23]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:23]
+- =anoncreds_create_w3c_credential= implementation missing for VCA
+- may be a candidate for deduping
+*** DONE src/ffi/w3c/credential.rs:309    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:32]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:32]
+    - there is a VCA version of =anoncreds_process_w3c_credential=
+*** DONE src/ffi/w3c/credential.rs:304    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:41]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:41]
+    - there is a VCA version of =anoncreds_credential_to_w3c=
+*** DONE src/ffi/w3c/credential.rs:306    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:45]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:45]
+    - there is a VCA version of =anoncreds_credential_to_w3c=
+    - there is a VCA version of =anoncreds_credential_from_w3c=
+*** DONE src/ffi/w3c/credential.rs:305    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:47]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:47]
+    - there is a VCA version of =anoncreds_w3c_credential_get_integrity_proof_details=
+
+*** DONE src/ffi/w3c/credential.rs:305    - W3C, dedup?
+CLOSED: [2026-04-21 Tue 10:54]
+- State "DONE"       from "TODO"       [2026-04-21 Tue 10:54]
+    - there is a VCA version of =anoncreds_w3c_credential_proof_get_attribute=
+
+*** DONE src/services/prover.rs:2364      - range proofs should support negative values
+CLOSED: [2026-04-30 Thu 14:15]
+- State "DONE"       from "TODO"       [2026-04-30 Thu 14:15]
+    - // TODO: Because p_value is i32, the spec probably expects to work for negative values
+  
+*** DROP src/services/issuer.rs:926       - CredentialKeyCorrectnessProof
+CLOSED: [2026-05-04 Mon 09:35]
+- State "DROP"       from "TODO"       [2026-05-04 Mon 09:35]
+    - determine whether VCA backends should implement something here and/or whether it should surface them in the interface
+    - similar to blinded secrets correctness proof
+    - eliminated DUMMY implementations from this repo, confirmed all references are to cl crate
+*** DROP src/types.rs:1179                - SignatureCorrectnessProof
+CLOSED: [2026-05-04 Mon 09:37]
+- State "DROP"       from "TODO"       [2026-05-04 Mon 09:37]
+    - determine whether VCA backends should implement something here and/or whether it should surface them in the interface
+    - similar to blinded secrets correctness proof
+    - eliminated DUMMY implementations from this repo, confirmed all references are to cl crate
+
+
+** Do some unnecessary work to avoid confusion, or document why unnecessary
+*** DONE src/services/prover.rs:2484
+CLOSED: [2026-04-29 Wed 11:22]
+- State "DONE"       from "TODO"       [2026-04-29 Wed 11:22]
+- // value.  TODO: document in more detail somewhere and reference it here.
+
+
+
+** Document something
+*** DONE src/services/tails.rs:154        - find link documenting non-use of Tails file
+CLOSED: [2026-04-29 Wed 11:26]
+- State "DONE"       from "TODO"       [2026-04-29 Wed 11:26]
+- let bytes = "VCA does not use a Tails file.  See TODO: some URL for documentation?".as_bytes();
+
+*** DONE src/services/verifier.rs:1202    - we verify raw values, unlike v1: confirm, think about implications, document
+CLOSED: [2026-05-10 Sat 00:00]
+- State "DONE"       from "TODO"       [2026-05-10 Sat 00:00]
+- VCA verifier now checks that revealed raw values encode to the provided encoded values and match VCA proof data; added tamper test `test_tamper_with_raw_revealed_value_only`.
+
+
+** Performance only
+*** DONE src/services/prover.rs:1525      - potentially unnecessary clone, low priority
+- State "DONE"       from "TODO"       [2026-02-24 Tue 11:29]
+- let witness = rev_state.witness.clone(); // TODO: clones
+  I did not elimiate the clone, but I reduced its scope.
+
+
+
+** No functional change, code quality only
+*** DONE everywhere                       - add context to error messages (codex job?)
+CLOSED: [2026-05-04 Mon 09:16]
+- State "DONE"       from "TODO"       [2026-05-04 Mon 09:16]
+*** DONE src/services/prover.rs:1286      - define and use constant LINK_SECRET_ATTRIBUTE_INDEX = 0
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:00]
+- index: LINK_SECRET_INDEX constant used for link secret position; documented convention.
+
+*** DONE src/services/prover.rs:1302      - find/establish macros for common error mapping pattern, not critical
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:25]
+- map_err occurrences switched to consistent {e:?} formatting in VCA paths.
+
+*** DONE src/services/prover.rs:1843      - document/abstract CTAccumulator being last
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:00]
+- accumulator_member_index helper enforces/records CTAccumulatorMember as last.
+
+*** DONE src/services/prover.rs:2141      - refactoring opportunity
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:15]
+- Requested attributes now share a resolver/helper path.
+*** DONE src/services/prover.rs:2179      - refactoring opportunity
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:15]
+- Revealed attributes are added via builder method instead of manual concat.
+*** DONE src/services/prover.rs:2184      - refactoring opportunity
+- State "DONE"       from "TODO"       [2026-05-08 Fri 12:15]
+- Predicate path reuses referent resolver; duplication removed.
+  
+** Probably unnecessary - confirm and remove TODO
+*** DROP src/services/prover.rs:2003      - obsolete/unclear refactoring comment
+CLOSED: [2026-04-29 Wed 14:11]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:11]
+- // TODO: refactor with code in other branch later (what other branch?)
+
+*** DROP src/services/prover.rs:2819      - don't need to generalise tests to multiple credential
+CLOSED: [2026-04-29 Wed 14:13]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:13]
+- // TODO: generalise to enable multiple credentials
+
+*** DROP src/services/prover.rs:3075      - don't need W3C tamper tests
+CLOSED: [2026-04-29 Wed 14:14]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:14]
+- // TODO: Create "tamper" tests for W3C.
+
+
+** Upstream - do not fix
+*** DROP src/data_types/rev_status_list.rs:190
+CLOSED: [2026-04-29 Wed 14:14]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:14]
+- // TODO: do we have a min size for this?
+*** DROP src/utils/validation.rs:5
+CLOSED: [2026-04-29 Wed 14:14]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:14]
+- // TODO: stricten the URI regex.
+*** DROP src/utils/validation.rs:44
+CLOSED: [2026-04-29 Wed 14:15]
+- State "DROP"       from "TODO"       [2026-04-29 Wed 14:15]
+- /// TODO: this should not default to Ok(())
+
+
+* Already done
+
+** =unwrap= - create and throw appropriate error message for unexpected condition
+*** DONE src/lib.rs:59
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:14]
+- let mut boot = REVOCATION_BOOTSTRAP_INFO.lock().unwrap(); // TODO: unwrap
+*** DONE src/lib.rs:67
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:14]
+- let boot = REVOCATION_BOOTSTRAP_INFO.lock().unwrap(); // TODO: unwrap
+*** DONE src/services/verifier.rs:1447
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:14]
+- .unwrap()       // TODO: unwrap()
+*** DONE src/services/prover.rs:1503
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:14]
+- "create_or_update_revocation_state", apd, rev_reg_idx).unwrap(); // TODO: unwrap
+*** DONE src/services/prover.rs:1516
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:22]
+- let prev_sequence_number = old_rev_status_list.accum.clone().unwrap().sequence_number; // TODO: unwrap
+*** DONE src/services/prover.rs:1517
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:22]
+- let new_sequence_number  = rev_status_list.clone().accum.unwrap().sequence_number; // TODO: unwrap
+*** DONE src/services/prover.rs:1528
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:30]
+- rev_status_list.accum.as_ref().map(|x| x.accum_witness_update_info.clone()).unwrap(); // TODO: unwrap
+*** DONE src/services/prover.rs:1539
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:41]
+- let new_accum = rev_status_list.accum.clone().unwrap(); // TODO: unwrap
+*** DONE src/services/prover.rs:1540
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:41]
+- let new_timestamp = rev_status_list.timestamp().unwrap(); // TODO: unwrap()
+*** DONE src/services/prover.rs:1617
+- State "DONE"       from "TODO"       [2026-01-21 Wed 17:44]
+- timestamp: r_sig.timestamp.unwrap() // TODO: unwrap
+*** DONE src/services/prover.rs:1949
+- State "DONE"       from "TODO"       [2026-01-28 Wed 10:43]
+- .r_credential.unwrap().accumulator_public_data)) // TODO: unwrap
+*** DONE src/services/prover.rs:2458
+- State "DONE"       from "TODO"       [2026-01-28 Wed 10:47]
+- .unwrap()  // TODO: unwrap
+*** DONE src/services/prover.rs:2460
+- State "DONE"       from "TODO"       [2026-01-28 Wed 10:47]
+- .unwrap()  // TODO: unwrap
+*** DONE src/services/prover.rs:2482
+- State "DONE"       from "TODO"       [2026-01-28 Wed 10:50]
+- .unwrap();  // TODO: unwraps
+
+
+
+
+* org mode setup
+
+#+BEGIN_SRC emacs-lisp
+  (setq org-todo-keywords
+        '((sequence "NEXT(n)" "INPG(i)" "TODO(t)" "SUSP(s)" "|" "DONE(d!/!)" "DROP(D!/!)")
+          ))
+
+  (setq org-todo-keyword-faces
+        '(("NEXT"       :foreground "white"          :weight bold)
+          ("INPG"       :foreground "orange"         :weight bold) -- in progress
+          ("TODO"       :foreground "yellow"         :weight bold)
+          ("SUSP"       :foreground "magenta"        :weight bold) -- suspended
+          ("DONE"       :foreground "forest green"   :weight bold)
+          ("DROP"       :foreground "brown"          :weight bold)
+          ))
+#+END_SRC

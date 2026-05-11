@@ -7,7 +7,7 @@ use anoncreds::types::{
     CredentialRequest, CredentialRequestMetadata, CredentialRevocationState, LinkSecret,
     RevocationRegistryDefinition, RevocationRegistryDefinitionPrivate, RevocationStatusList,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap,HashMap};
 
 #[derive(Debug)]
 pub struct StoredCredDef {
@@ -27,7 +27,7 @@ pub struct Ledger<'a> {
     pub cred_defs: HashMap<CredentialDefinitionId, CredentialDefinition>,
     pub schemas: HashMap<SchemaId, Schema>,
     pub rev_reg_defs: HashMap<RevocationRegistryDefinitionId, RevocationRegistryDefinition>,
-    pub revocation_list: HashMap<&'a str, HashMap<u64, RevocationStatusList>>,
+    pub revocation_list: HashMap<&'a str, BTreeMap<u64, RevocationStatusList>>,
 }
 
 // A struct for keeping all issuer-related objects together
@@ -70,4 +70,6 @@ impl<'a> Default for ProverWallet<'a> {
 
 // A struct for keeping all verifier-related objects together
 #[derive(Debug, Default)]
-pub struct VerifierWallet {}
+pub struct VerifierWallet {
+    pub list_of_rev_status_list: Vec<RevocationStatusList>,
+}

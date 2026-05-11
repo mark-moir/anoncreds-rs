@@ -2,7 +2,7 @@ use super::storage::{IssuerWallet, Ledger, ProverWallet, StoredCredDef, StoredRe
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::create_dir,
 };
 
@@ -38,7 +38,7 @@ use anoncreds::{
     verifier, w3c,
 };
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct TestError(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,7 +286,7 @@ impl<'a> Mock<'a> {
                     &cred_def_pub,
                     (*rev_reg_id).try_into().unwrap(),
                     &rev_reg_def_pub,
-                    rev_reg_def_priv,
+                    &rev_reg_def_priv,
                     issuance_by_default,
                     Some(time_now),
                 )
@@ -294,7 +294,7 @@ impl<'a> Mock<'a> {
 
                 self.ledger.revocation_list.insert(
                     rev_reg_id,
-                    HashMap::from([(time_now, revocation_status_list)]),
+                    BTreeMap::from([(time_now, revocation_status_list)]),
                 );
 
                 self.ledger.rev_reg_defs.insert(
@@ -869,6 +869,7 @@ impl<'a> ProverWallet<'a> {
         }
     }
 
+    #[cfg(not(feature="vca"))]
     pub fn create_or_update_revocation_state(
         &self,
         tails_location: &str,
@@ -877,8 +878,8 @@ impl<'a> ProverWallet<'a> {
         rev_reg_idx: u32,
         rev_state: Option<&CredentialRevocationState>,
         old_rev_status_list: Option<&RevocationStatusList>,
-    ) -> CredentialRevocationState {
-        prover::create_or_update_revocation_state(
+    ) -> Result<CredentialRevocationState,TestError> {
+        Ok(prover::create_or_update_revocation_state(
             tails_location,
             &rev_reg_def,
             rev_status_list,
@@ -886,7 +887,27 @@ impl<'a> ProverWallet<'a> {
             rev_state,
             old_rev_status_list,
         )
-        .expect("Error creating revocation state")
+        .expect("Error creating revocation state"))
+    }
+
+    #[cfg(feature="vca")]
+    pub fn create_or_update_revocation_state(
+        &self,
+        tails_location: &str,
+        rev_reg_def: &RevocationRegistryDefinition,
+        rev_status_list: &RevocationStatusList,
+        rev_reg_idx: u32,
+        rev_state: Option<&CredentialRevocationState>,
+        old_rev_status_list: Option<&RevocationStatusList>,
+    ) -> Result<CredentialRevocationState,TestError> {
+        prover::create_or_update_revocation_state(
+            tails_location,
+            rev_reg_def,
+            rev_status_list,
+            rev_reg_idx,
+            rev_state,
+            old_rev_status_list,
+        ).map_err(|e| TestError(format!("mock::create_or_update_revocation_state: {:?}", e)))
     }
 
     pub fn prepare_credentials_to_present<'b, T: RevocableCredential>(
@@ -935,6 +956,27 @@ impl<'a> ProverWallet<'a> {
         self_attested_credentials: Option<HashMap<String, String>>,
         version: Option<VerifiableCredentialSpecVersion>,
     ) -> Presentations {
+        self.create_presentation_with_result(
+            format,
+            schemas,
+            cred_defs,
+            pres_request,
+            present_credentials,
+            self_attested_credentials,
+            version)
+            .expect("Error creating presentation")
+    }
+
+    pub fn create_presentation_with_result(
+        &self,
+        format: &PresentationFormat,
+        schemas: &HashMap<SchemaId, Schema>,
+        cred_defs: &HashMap<CredentialDefinitionId, CredentialDefinition>,
+        pres_request: &PresentationRequest,
+        present_credentials: &Vec<CredentialToPresent>,
+        self_attested_credentials: Option<HashMap<String, String>>,
+        version: Option<VerifiableCredentialSpecVersion>,
+    ) -> Result<Presentations, TestError> {
         match format {
             PresentationFormat::Legacy => {
                 let mut present = PresentCredentials::default();
@@ -950,9 +992,8 @@ impl<'a> ProverWallet<'a> {
                     &self.link_secret,
                     schemas,
                     cred_defs,
-                )
-                .expect("Error creating presentation");
-                presentation.into()
+                ).map_err(|e| TestError(format!("mock::create_presentation: {e}")))?;
+                Ok(Presentations::Legacy(presentation))
             }
             PresentationFormat::W3C => {
                 let mut present = PresentCredentials::default();
@@ -968,9 +1009,8 @@ impl<'a> ProverWallet<'a> {
                     schemas,
                     cred_defs,
                     version,
-                )
-                .expect("Error creating presentation");
-                presentation.into()
+                ).map_err(|e| TestError(format!("mock::create_presentation: {e}")))?;
+                Ok(Presentations::W3C(presentation))
             }
         }
     }

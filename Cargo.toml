@@ -25,9 +25,12 @@ logger = ["dep:env_logger"]
 vendored = ["anoncreds-clsignatures/openssl_vendored"]
 w3c = ["dep:base64", "dep:chrono", "dep:rmp-serde"]
 zeroize = ["dep:zeroize"]
+vca = ["dep:credx", "anoncreds-clsignatures/vca"]
 
 [dependencies]
-anoncreds-clsignatures = "0.3.2"
+anoncreds-clsignatures = { git = "https://github.com/mark-moir/anoncreds-clsignatures-rs", branch="vca-main" }
+# VCA backend
+credx = { git = "https://github.com/mark-moir/anoncreds-v2-rs", branch="vca-main", optional = true }
 base64 = { version = "0.22", optional = true }
 bitvec = { version = "1.0.1", features = ["serde"] }
 bs58 = "0.5.0"

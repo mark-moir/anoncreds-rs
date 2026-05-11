@@ -1,3 +1,13 @@
+#[cfg(feature = "vca")]
+use version_specific_imports::*;
+
+#[cfg(feature = "vca")]
+mod version_specific_imports {
+    pub(crate) use std::collections::HashSet;
+    pub(crate) use crate::data_types::cred_def::CredentialDefinition;
+    pub(crate) use credx::vca::api::CredAttrIndex;
+}
+
 use anoncreds_clsignatures::PredicateType;
 use std::collections::HashMap;
 use std::fmt;
@@ -184,6 +194,31 @@ pub struct AttributeInfo {
     pub names: Option<Vec<String>>,
     pub restrictions: Option<Query>,
     pub non_revoked: Option<NonRevokedInterval>,
+}
+
+#[cfg(feature = "vca")]
+impl AttributeInfo {
+    pub fn get_all_attr_indexes(
+        &self,
+        cred_def: &CredentialDefinition
+    ) -> Result<Vec<CredAttrIndex>,String> {
+        let mut all_names = HashSet::new();
+        if let Some(name) = &self.name {
+            all_names.insert(name);
+        }
+        if let Some(names) = &self.names {
+            for name in names {
+                all_names.insert(name);
+            }
+        }
+
+        all_names
+            .iter()
+            .map(|n| cred_def.get_attr_index(n)
+                 .map(|x| x as CredAttrIndex)
+                 .ok_or_else(|| format!("Attribute {n} not found in {:?}", cred_def)))
+            .collect()
+    }
 }
 
 pub type PredicateValue = i32;

@@ -1,3 +1,5 @@
+#![allow(dead_code)] // otherwise complains all methods in trait ResultExt<T, E> are dead
+
 use std::error::Error as StdError;
 use std::fmt::{self, Display, Formatter};
 
@@ -19,6 +21,8 @@ pub enum ErrorKind {
     InvalidUserRevocId,
     ProofRejected,
     RevocationRegistryFull,
+    #[cfg(feature = "vca")]
+    VcaError,
 }
 
 impl ErrorKind {
@@ -33,6 +37,8 @@ impl ErrorKind {
             Self::InvalidUserRevocId => "Invalid revocation accumulator index",
             Self::ProofRejected => "Proof rejected",
             Self::RevocationRegistryFull => "Revocation registry full",
+            #[cfg(feature = "vca")]
+            Self::VcaError => "VCA error",
         }
     }
 }
